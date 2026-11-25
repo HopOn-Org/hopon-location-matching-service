@@ -3,10 +3,15 @@ package usecase
 import (
 	"context"
 	"fmt"
-	"strings"
+	"regexp"
+	"time"
 
 	"hopon-location-matching-service/internal/application/ports"
 	"hopon-location-matching-service/internal/domain"
+)
+
+var validDriverID = regexp.MustCompile(
+	`^[A-Za-z0-9_-]{1,64}$`,
 )
 
 type UpdateLocationInput struct {
@@ -14,54 +19,64 @@ type UpdateLocationInput struct {
 	Point    domain.GeoPoint
 }
 
-type IndexedLocation struct {
-	DriverID string
-	Point    domain.GeoPoint
-	Cell     domain.Cell
-}
-
 type UpdateDriverLocation struct {
 	geoIndexer ports.GeoIndexer
+	stateRepo  ports.DriverStateRepository
 }
 
-func NewUpdateDriverLocation(
-	geoIndexer ports.GeoIndexer,
-) *UpdateDriverLocation {
+func NewUpdateDriverLocation(geoIndexer ports.GeoIndexer, stateRepo ports.DriverStateRepository) *UpdateDriverLocation {
 	return &UpdateDriverLocation{
 		geoIndexer: geoIndexer,
+		stateRepo:  stateRepo,
 	}
 }
 
-func (u *UpdateDriverLocation) Execute(
-	ctx context.Context,
-	input UpdateLocationInput,
-) (IndexedLocation, error) {
+func (u *UpdateDriverLocation) Execute(ctx context.Context, input UpdateLocationInput) (domain.DriverLocation, error) {
 
 	if err := ctx.Err(); err != nil {
-		return IndexedLocation{}, err
+		return domain.DriverLocation{}, err
 	}
 
-	if strings.TrimSpace(input.DriverID) == "" {
-		return IndexedLocation{}, fmt.Errorf(
-			"driver ID is required",
-		)
+	if !validDriverID.MatchString(input.DriverID) {
+		return domain.DriverLocation{},
+			fmt.Errorf("invalid driver ID")
 	}
 
 	if err := input.Point.Validate(); err != nil {
-		return IndexedLocation{}, err
+		return domain.DriverLocation{}, err
 	}
 
-	cell, err := u.geoIndexer.CellForPoint(input.Point)
+	cell, err := u.geoIndexer.CellForPoint(
+		input.Point,
+	)
 	if err != nil {
-		return IndexedLocation{}, fmt.Errorf(
-			"calculate driver H3 cell: %w",
-			err,
-		)
+		return domain.DriverLocation{},
+			fmt.Errorf(
+				"calculate H3 cell: %w",
+				err,
+			)
 	}
 
-	return IndexedLocation{
-		DriverID: input.DriverID,
-		Point:    input.Point,
-		Cell:     cell,
-	}, nil
+	location := domain.DriverLocation{
+		DriverID:  input.DriverID,
+		Point:     input.Point,
+		Cell:      cell,
+		UpdatedAt: time.Now().UTC(),
+	}
+
+	saveCtx, cancel := context.WithTimeout(
+		ctx,
+		3*time.Second,
+	)
+	defer cancel()
+
+	if err := u.stateRepo.Save(saveCtx, location); err != nil {
+		return domain.DriverLocation{},
+			fmt.Errorf(
+				"persist driver location: %w",
+				err,
+			)
+	}
+
+	return location, nil
 }

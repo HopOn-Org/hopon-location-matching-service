@@ -37,10 +37,13 @@ func (h *LocationHandler) Handle(
 		return
 	}
 
-	result, err := h.updateLocation.Execute(ctx, input)
+	result, err := h.updateLocation.Execute(
+		ctx,
+		input,
+	)
 	if err != nil {
-		h.logger.Warn(
-			"Failed to process driver location",
+		h.logger.Error(
+			"Failed to save driver location",
 			"driver_id", input.DriverID,
 			"error", err,
 		)
@@ -48,11 +51,12 @@ func (h *LocationHandler) Handle(
 	}
 
 	h.logger.Info(
-		"Driver H3 cell calculated",
+		"Driver location stored in Redis",
 		"driver_id", result.DriverID,
 		"latitude", result.Point.Latitude,
 		"longitude", result.Point.Longitude,
 		"h3_cell", result.Cell.ID,
 		"resolution", result.Cell.Resolution,
+		"updated_at", result.UpdatedAt.UnixMilli(),
 	)
 }
