@@ -2,9 +2,11 @@ package mqtt
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"hopon-location-matching-service/internal/application/usecase"
+	"hopon-location-matching-service/internal/domain"
 )
 
 type LocationHandler struct {
@@ -37,13 +39,18 @@ func (h *LocationHandler) Handle(
 		return
 	}
 
-	result, err := h.updateLocation.Execute(
-		ctx,
-		input,
-	)
+	result, err := h.updateLocation.Execute(ctx, input)
 	if err != nil {
-		h.logger.Error(
-			"Failed to save driver location",
+		if errors.Is(err, domain.ErrStaleEvent) {
+			h.logger.Debug(
+				"Ignored stale GPS event",
+				"driver_id", input.DriverID,
+			)
+			return
+		}
+
+		h.logger.Warn(
+			"Failed to process driver GPS",
 			"driver_id", input.DriverID,
 			"error", err,
 		)
@@ -51,12 +58,12 @@ func (h *LocationHandler) Handle(
 	}
 
 	h.logger.Info(
-		"Driver location stored in Redis",
+		"Driver GPS processed",
 		"driver_id", result.DriverID,
 		"latitude", result.Point.Latitude,
 		"longitude", result.Point.Longitude,
 		"h3_cell", result.Cell.ID,
-		"resolution", result.Cell.Resolution,
+		"recorded_at", result.RecordedAt.UnixMilli(),
 		"updated_at", result.UpdatedAt.UnixMilli(),
 	)
 }

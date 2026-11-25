@@ -15,24 +15,36 @@ var validDriverID = regexp.MustCompile(
 )
 
 type UpdateLocationInput struct {
-	DriverID string
-	Point    domain.GeoPoint
+	DriverID   string
+	Point      domain.GeoPoint
+	RecordedAt time.Time
 }
 
 type UpdateDriverLocation struct {
-	geoIndexer ports.GeoIndexer
-	stateRepo  ports.DriverStateRepository
+	geoIndexer    ports.GeoIndexer
+	stateRepo     ports.DriverStateRepository
+	maxAge        time.Duration
+	maxFutureSkew time.Duration
 }
 
-func NewUpdateDriverLocation(geoIndexer ports.GeoIndexer, stateRepo ports.DriverStateRepository) *UpdateDriverLocation {
+func NewUpdateDriverLocation(
+	geoIndexer ports.GeoIndexer,
+	stateRepo ports.DriverStateRepository,
+	maxAge time.Duration,
+	maxFutureSkew time.Duration,
+) *UpdateDriverLocation {
 	return &UpdateDriverLocation{
-		geoIndexer: geoIndexer,
-		stateRepo:  stateRepo,
+		geoIndexer:    geoIndexer,
+		stateRepo:     stateRepo,
+		maxAge:        maxAge,
+		maxFutureSkew: maxFutureSkew,
 	}
 }
 
-func (u *UpdateDriverLocation) Execute(ctx context.Context, input UpdateLocationInput) (domain.DriverLocation, error) {
-
+func (u *UpdateDriverLocation) Execute(
+	ctx context.Context,
+	input UpdateLocationInput,
+) (domain.DriverLocation, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.DriverLocation{}, err
 	}
@@ -46,22 +58,26 @@ func (u *UpdateDriverLocation) Execute(ctx context.Context, input UpdateLocation
 		return domain.DriverLocation{}, err
 	}
 
-	cell, err := u.geoIndexer.CellForPoint(
-		input.Point,
-	)
+	if err := validateEventTime(
+		input.RecordedAt,
+		u.maxAge,
+		u.maxFutureSkew,
+	); err != nil {
+		return domain.DriverLocation{}, err
+	}
+
+	cell, err := u.geoIndexer.CellForPoint(input.Point)
 	if err != nil {
 		return domain.DriverLocation{},
-			fmt.Errorf(
-				"calculate H3 cell: %w",
-				err,
-			)
+			fmt.Errorf("calculate H3 cell: %w", err)
 	}
 
 	location := domain.DriverLocation{
-		DriverID:  input.DriverID,
-		Point:     input.Point,
-		Cell:      cell,
-		UpdatedAt: time.Now().UTC(),
+		DriverID:   input.DriverID,
+		Point:      input.Point,
+		Cell:       cell,
+		RecordedAt: input.RecordedAt.UTC(),
+		UpdatedAt:  time.Now().UTC(),
 	}
 
 	saveCtx, cancel := context.WithTimeout(
@@ -70,12 +86,12 @@ func (u *UpdateDriverLocation) Execute(ctx context.Context, input UpdateLocation
 	)
 	defer cancel()
 
-	if err := u.stateRepo.Save(saveCtx, location); err != nil {
+	if err := u.stateRepo.Save(
+		saveCtx,
+		location,
+	); err != nil {
 		return domain.DriverLocation{},
-			fmt.Errorf(
-				"persist driver location: %w",
-				err,
-			)
+			fmt.Errorf("save driver location: %w", err)
 	}
 
 	return location, nil

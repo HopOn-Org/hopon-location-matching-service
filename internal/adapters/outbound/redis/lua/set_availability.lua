@@ -1,0 +1,105 @@
+-- KEYS[1] = driver state Hash
+-- KEYS[2] = driver's currently stored H3 Sorted Set
+--
+-- ARGV[1] = driver ID
+-- ARGV[2] = desired availability
+-- ARGV[3] = event timestamp milliseconds
+-- ARGV[4] = backend now milliseconds
+-- ARGV[5] = state TTL milliseconds
+-- ARGV[6] = expected cell ID
+-- ARGV[7] = expected resolution
+-- ARGV[8] = maximum fresh GPS age milliseconds
+--
+-- Return:
+-- 0 = success
+-- 1 = cell changed; retry
+-- 2 = stale status event
+-- 3 = active ride controls availability
+
+local cell =
+    redis.call("HGET", KEYS[1], "h3_cell") or ""
+
+local resolution =
+    redis.call("HGET", KEYS[1], "h3_resolution") or ""
+
+if cell ~= ARGV[6]
+    or resolution ~= ARGV[7] then
+    return 1
+end
+
+local previousStatusAt = tonumber(
+    redis.call(
+        "HGET",
+        KEYS[1],
+        "status_event_at"
+    ) or "-1"
+)
+
+local incomingStatusAt = tonumber(ARGV[3])
+
+if incomingStatusAt <= previousStatusAt then
+    return 2
+end
+
+local currentAvailability =
+    redis.call(
+        "HGET",
+        KEYS[1],
+        "availability"
+    ) or "OFFLINE"
+
+-- Driver commands cannot override matching/ride states.
+if currentAvailability == "RESERVED"
+    or currentAvailability == "BUSY" then
+    return 3
+end
+
+local requested = ARGV[2]
+
+redis.call(
+    "HSET",
+    KEYS[1],
+    "availability", requested,
+    "status_event_at", ARGV[3]
+)
+
+redis.call("PEXPIRE", KEYS[1], tonumber(ARGV[5]))
+
+if cell ~= "" then
+    -- Always clear previous available membership.
+    redis.call("ZREM", KEYS[2], ARGV[1])
+
+    -- A transition to AVAILABLE may reuse recent GPS.
+    if requested == "AVAILABLE" then
+
+        local lastGPS = tonumber(
+            redis.call(
+                "HGET",
+                KEYS[1],
+                "updated_at"
+            ) or "-1"
+        )
+
+        local nowMs = tonumber(ARGV[4])
+        local freshAgeMs = tonumber(ARGV[8])
+
+        if lastGPS >= nowMs - freshAgeMs
+            and lastGPS <= nowMs then
+
+            redis.call(
+                "ZADD",
+                KEYS[2],
+                lastGPS,
+                ARGV[1]
+            )
+
+            redis.call(
+                "PEXPIRE",
+                KEYS[2],
+                tonumber(ARGV[5])
+            )
+        end
+    end
+end
+
+return 0

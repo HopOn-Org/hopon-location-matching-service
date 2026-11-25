@@ -40,6 +40,8 @@ func TestUpdateDriverLocationSavesState(t *testing.T) {
 	uc := NewUpdateDriverLocation(
 		indexer,
 		repository,
+		30*time.Second,
+		5*time.Second,
 	)
 
 	before := time.Now().UTC()
@@ -80,4 +82,13 @@ func TestUpdateDriverLocationSavesState(t *testing.T) {
 		repository.saved.UpdatedAt.After(time.Now().UTC()) {
 		t.Fatal("invalid update timestamp")
 	}
+}
+
+func (f *fakeDriverStateRepository) SetAvailability(
+	ctx context.Context,
+	driverID string,
+	status domain.DriverAvailability,
+	eventAt time.Time,
+) error {
+	return nil
 }
