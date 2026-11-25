@@ -66,8 +66,6 @@ func (s *Subscriber) Run(ctx context.Context) error {
 		token := client.SubscribeMultiple(
 			topics,
 			func(_ paho.Client, msg paho.Message) {
-				// Retained location/status messages must not
-				// restore old state after a subscription.
 				if msg.Retained() {
 					s.logger.Warn(
 						"Ignoring retained MQTT event",

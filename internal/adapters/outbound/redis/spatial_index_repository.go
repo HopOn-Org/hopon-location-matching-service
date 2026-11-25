@@ -41,7 +41,6 @@ func (r *SpatialIndexRepository) PruneStale(
 	count int64,
 ) (uint64, int64, error) {
 
-	// Scan a bounded batch of H3 cell keys.
 	keys, nextCursor, err := r.client.Scan(
 		ctx,
 		cursor,

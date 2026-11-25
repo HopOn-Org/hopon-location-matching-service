@@ -34,8 +34,6 @@ func NewDriverStateRepository(
 	}
 }
 
-// previousCellKeys returns the stored cell identifier and
-// the matching Sorted Set key.
 func (r *DriverStateRepository) previousCellKeys(
 	ctx context.Context,
 	stateKey string,
@@ -154,8 +152,6 @@ func (r *DriverStateRepository) SetAvailability(
 	)
 
 	for attempt := 0; attempt < maxLocationUpdateRetries; attempt++ {
-		// A driver without a location still needs a valid
-		// fallback cell key argument for the Lua script.
 		fallbackCell := domain.Cell{
 			ID:         "none",
 			Resolution: 9,
