@@ -85,7 +85,6 @@ func (u *FindNearbyDrivers) Execute(
 			fmt.Errorf("invalid nearby search configuration")
 	}
 
-	// 1. Find all H3 cells overlapping the search area.
 	cells, err := u.geoCoverer.CoveringCells(
 		input.Point,
 		input.RadiusMeters,
@@ -97,7 +96,6 @@ func (u *FindNearbyDrivers) Execute(
 			fmt.Errorf("cover nearby H3 cells: %w", err)
 	}
 
-	// 2. Query Redis for recent, available candidates.
 	now := time.Now().UTC()
 	cutoff := now.Add(-u.config.Freshness)
 
@@ -119,7 +117,6 @@ func (u *FindNearbyDrivers) Execute(
 			fmt.Errorf("find nearby candidates: %w", err)
 	}
 
-	// 3. Calculate actual GPS distances.
 	nearby := make([]domain.NearbyDriver, 0)
 
 	for _, driver := range candidates {
@@ -150,7 +147,6 @@ func (u *FindNearbyDrivers) Execute(
 		})
 	}
 
-	// 4. Sort nearest first.
 	sort.Slice(nearby, func(i, j int) bool {
 		if nearby[i].DistanceMeters ==
 			nearby[j].DistanceMeters {
@@ -161,7 +157,6 @@ func (u *FindNearbyDrivers) Execute(
 			nearby[j].DistanceMeters
 	})
 
-	// 5. Return the requested number of drivers.
 	if len(nearby) > input.Limit {
 		nearby = nearby[:input.Limit]
 	}
