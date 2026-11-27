@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -32,13 +34,7 @@ type WorkerConfig struct {
 }
 
 func LoadWorker() (WorkerConfig, error) {
-
-	// Load .env file.
-	if err := godotenv.Load(); err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			log.Printf("Failed to load .env file: %v", err)
-		}
-	}
+	loadDotEnv()
 
 	// Validate H3 resolution.
 	resolution, err := strconv.Atoi(
@@ -157,4 +153,183 @@ func getEnv(key, fallback string) string {
 	}
 
 	return value
+}
+
+type APIConfig struct {
+	Port string
+
+	RedisURL     string
+	H3Resolution int
+
+	SearchMaxRadiusMeters float64
+	SearchMaxCells        int
+	SearchMaxCandidates   int
+	SearchMaxResults      int
+	SearchFreshness       time.Duration
+	SearchTimeout         time.Duration
+
+	KeycloakIssuer   string
+	KeycloakJWKSURL  string
+	KeycloakAudience string
+	KeycloakClientID string
+
+	MarkerSecret    string
+	ShutdownTimeout time.Duration
+}
+
+func LoadAPI() (APIConfig, error) {
+	loadDotEnv()
+
+	port := getEnv("PORT", "8090")
+	portNumber, err := strconv.Atoi(port)
+
+	if err != nil || portNumber < 1 || portNumber > 65535 {
+		return APIConfig{}, fmt.Errorf("invalid PORT")
+	}
+
+	resolution, err := intEnvAPI("H3_RESOLUTION", "9")
+	if err != nil || resolution < 0 || resolution > 15 {
+		return APIConfig{}, fmt.Errorf("invalid H3_RESOLUTION")
+	}
+
+	maxCells, err := intEnvAPI("SEARCH_MAX_CELLS", "2000")
+	if err != nil || maxCells <= 0 {
+		return APIConfig{}, fmt.Errorf("invalid SEARCH_MAX_CELLS")
+	}
+
+	maxCandidates, err := intEnvAPI(
+		"SEARCH_MAX_CANDIDATES", "2000",
+	)
+	if err != nil || maxCandidates <= 0 {
+		return APIConfig{}, fmt.Errorf("invalid SEARCH_MAX_CANDIDATES")
+	}
+
+	maxResults, err := intEnvAPI("SEARCH_MAX_RESULTS", "50")
+	if err != nil || maxResults <= 0 ||
+		maxResults > maxCandidates {
+		return APIConfig{}, fmt.Errorf("invalid SEARCH_MAX_RESULTS")
+	}
+
+	maxRadius, err := strconv.ParseFloat(
+		getEnv("SEARCH_MAX_RADIUS_METERS", "5000"), 64,
+	)
+	if err != nil || maxRadius <= 0 ||
+		maxRadius > 10000 {
+		return APIConfig{}, fmt.Errorf("invalid search radius config")
+	}
+
+	freshness, err := durationEnv(
+		"SEARCH_FRESHNESS", "30s",
+	)
+	if err != nil || freshness <= 0 {
+		return APIConfig{}, fmt.Errorf("invalid SEARCH_FRESHNESS")
+	}
+
+	timeout, err := durationEnv(
+		"SEARCH_TIMEOUT", "5s",
+	)
+	if err != nil || timeout <= 0 {
+		return APIConfig{}, fmt.Errorf("invalid SEARCH_TIMEOUT")
+	}
+
+	shutdown, err := durationEnv(
+		"API_SHUTDOWN_TIMEOUT", "10s",
+	)
+	if err != nil || shutdown <= 0 {
+		return APIConfig{}, fmt.Errorf("invalid API_SHUTDOWN_TIMEOUT")
+	}
+
+	issuer := strings.TrimSpace(
+		os.Getenv("KEYCLOAK_ISSUER"),
+	)
+
+	if issuer == "" {
+		return APIConfig{}, fmt.Errorf("KEYCLOAK_ISSUER is required")
+	}
+
+	jwksURL := getEnv(
+		"KEYCLOAK_JWKS_URL",
+		strings.TrimRight(issuer, "/")+
+			"/protocol/openid-connect/certs",
+	)
+
+	if err := validateAuthURL(issuer); err != nil {
+		return APIConfig{}, fmt.Errorf(
+			"invalid Keycloak issuer: %w", err,
+		)
+	}
+
+	if err := validateAuthURL(jwksURL); err != nil {
+		return APIConfig{}, fmt.Errorf(
+			"invalid Keycloak JWKS URL: %w", err,
+		)
+	}
+
+	secret := os.Getenv("MAP_MARKER_SECRET")
+	if len(secret) < 32 {
+		return APIConfig{}, fmt.Errorf(
+			"MAP_MARKER_SECRET must be at least 32 bytes",
+		)
+	}
+
+	return APIConfig{
+		Port: port,
+
+		RedisURL: getEnv(
+			"REDIS_URL",
+			"redis://127.0.0.1:6379/0",
+		),
+		H3Resolution: resolution,
+
+		SearchMaxRadiusMeters: maxRadius,
+		SearchMaxCells:        maxCells,
+		SearchMaxCandidates:   maxCandidates,
+		SearchMaxResults:      maxResults,
+		SearchFreshness:       freshness,
+		SearchTimeout:         timeout,
+
+		KeycloakIssuer:  issuer,
+		KeycloakJWKSURL: jwksURL,
+		KeycloakAudience: getEnv(
+			"KEYCLOAK_AUDIENCE",
+			"hopon-location-matching-service",
+		),
+		KeycloakClientID: getEnv(
+			"KEYCLOAK_PASSENGER_CLIENT_ID",
+			"hopon-passenger-app",
+		),
+
+		MarkerSecret:    secret,
+		ShutdownTimeout: shutdown,
+	}, nil
+}
+
+func intEnvAPI(key, fallback string) (int, error) {
+	return strconv.Atoi(getEnv(key, fallback))
+}
+
+func loadDotEnv() {
+	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("Failed to load .env file: %v", err)
+	}
+}
+
+func validateAuthURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return fmt.Errorf("invalid URL")
+	}
+
+	if parsed.Scheme == "https" {
+		return nil
+	}
+
+	// Plain HTTP is permitted only for local development.
+	host := parsed.Hostname()
+	if parsed.Scheme == "http" &&
+		(host == "localhost" || host == "127.0.0.1") {
+		return nil
+	}
+
+	return fmt.Errorf("HTTPS is required outside localhost")
 }
