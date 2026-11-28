@@ -12,6 +12,7 @@ func NewRouter(
 	locationHandler *handlers.LocationHandler,
 	healthHandler *handlers.HealthHandler,
 	validator *auth.Validator,
+	liveHandlers ...http.Handler,
 ) http.Handler {
 	mux := http.NewServeMux()
 
@@ -37,6 +38,11 @@ func NewRouter(
 		"GET /api/v1/drivers/nearby",
 		protectedNearby,
 	)
+	if len(liveHandlers) > 0 {
+		mux.Handle("GET /api/v1/drivers/live", middleware.Authenticate(validator)(
+			middleware.RequireRole("PASSENGER")(liveHandlers[0]),
+		))
+	}
 
 	return mux
 }

@@ -1,0 +1,11 @@
+.git
+.idea
+.vscode
+.env
+.env.*
+**/.env
+**/.env.*
+*.pem
+*.key
+*.tar
+*.tar.gz

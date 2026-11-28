@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	wsadapter "hopon-location-matching-service/internal/adapters/inbound/websocket"
 	"net"
 
 	httpadapter "hopon-location-matching-service/internal/adapters/inbound/http"
@@ -97,10 +98,22 @@ func RunAPI(ctx context.Context) error {
 	)
 
 	// 7. Register routes and middleware.
+	liveCtx, stopLive := context.WithCancel(ctx)
+	defer stopLive()
+	changes := redisClient.Subscribe(liveCtx, "hopon:driver:changes")
+	defer changes.Close()
+	if _, err := changes.Receive(liveCtx); err != nil {
+		return fmt.Errorf("subscribe driver changes: %w", err)
+	}
+	hub := wsadapter.NewHub()
+	go hub.Run(liveCtx, changes)
+	liveHandler := wsadapter.NewHandler(liveCtx, hub, findNearby, geoIndexer,
+		cfg.MarkerSecret, cfg.SearchMaxRadiusMeters, cfg.SearchMaxCells, cfg.SearchMaxResults)
 	router := httpadapter.NewRouter(
 		locationHandler,
 		healthHandler,
 		validator,
+		liveHandler,
 	)
 
 	// 8. Create and start the HTTP server.

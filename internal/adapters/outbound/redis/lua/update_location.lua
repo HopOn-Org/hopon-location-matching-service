@@ -96,4 +96,9 @@ if availability == "AVAILABLE" then
     redis.call("PEXPIRE", KEYS[3], ttlMs)
 end
 
+redis.call("PUBLISH", "hopon:driver:changes", cjson.encode({
+    type = "driver_location_updated", driver_id = ARGV[1],
+    latitude = tonumber(ARGV[2]), longitude = tonumber(ARGV[3]),
+    h3_cell = ARGV[4], previous_h3_cell = oldCell
+}))
 return 0

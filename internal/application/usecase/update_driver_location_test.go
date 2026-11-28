@@ -49,7 +49,8 @@ func TestUpdateDriverLocationSavesState(t *testing.T) {
 	result, err := uc.Execute(
 		context.Background(),
 		UpdateLocationInput{
-			DriverID: "123",
+			RecordedAt: before,
+			DriverID:   "123",
 			Point: domain.GeoPoint{
 				Latitude:  6.9271,
 				Longitude: 79.8612,

@@ -102,4 +102,7 @@ if cell ~= "" then
     end
 end
 
+redis.call("PUBLISH", "hopon:driver:changes", cjson.encode({
+    type = "driver_availability_updated", driver_id = ARGV[1], h3_cell = cell
+}))
 return 0
