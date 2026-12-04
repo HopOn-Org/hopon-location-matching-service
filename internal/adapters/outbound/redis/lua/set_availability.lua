@@ -9,6 +9,7 @@
 -- ARGV[6] = expected cell ID
 -- ARGV[7] = expected resolution
 -- ARGV[8] = maximum fresh GPS age milliseconds
+-- ARGV[9..11] = vehicle ID, vehicle type, matching eligible
 --
 -- Return:
 -- 0 = success
@@ -56,6 +57,31 @@ end
 
 local requested = ARGV[2]
 
+local oldType = redis.call("HGET", KEYS[1], "vehicle_type") or ""
+local oldVehicle = redis.call("HGET", KEYS[1], "vehicle_id") or ""
+local hasVehicle = ARGV[10] ~= ""
+local switching = oldType ~= "" and oldType ~= ARGV[10]
+if oldType ~= "" then
+    if not hasVehicle then return 2 end
+    if currentAvailability == "OFFLINE" then
+        -- Rejected events do not extend the offline hash's expiry.
+        if oldType == ARGV[10] or requested ~= "AVAILABLE" then return 2 end
+    elseif switching or oldVehicle ~= ARGV[9] then
+        return 2
+    end
+end
+local lastRecorded = tonumber(redis.call("HGET", KEYS[1], "recorded_at") or "-1")
+if hasVehicle and incomingStatusAt < lastRecorded then return 2 end
+if hasVehicle then
+    redis.call("HSET", KEYS[1], "vehicle_id", ARGV[9],
+        "vehicle_type", ARGV[10], "matching_eligible", ARGV[11])
+end
+-- Never reuse the previous vehicle's coordinates for the newly selected one.
+if switching then
+    redis.call("HDEL", KEYS[1], "lat", "lng", "h3_cell", "h3_resolution",
+        "recorded_at", "updated_at")
+end
+
 redis.call(
     "HSET",
     KEYS[1],
@@ -70,7 +96,8 @@ if cell ~= "" then
     redis.call("ZREM", KEYS[2], ARGV[1])
 
     -- A transition to AVAILABLE may reuse recent GPS.
-    if requested == "AVAILABLE" then
+    if requested == "AVAILABLE" and not switching
+        and (not hasVehicle or ARGV[11] == "true") then
 
         local lastGPS = tonumber(
             redis.call(

@@ -103,13 +103,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			for id, m := range next {
 				old, exists := markers[id]
-				if !exists || old.Latitude != m.Latitude || old.Longitude != m.Longitude {
+				if !exists || old.Latitude != m.Latitude || old.Longitude != m.Longitude || old.VehicleType != m.VehicleType {
 					if err := write(struct {
-						Type      string  `json:"type"`
-						MarkerID  string  `json:"marker_id"`
-						Latitude  float64 `json:"latitude"`
-						Longitude float64 `json:"longitude"`
-					}{"driver_location_updated", id, m.Latitude, m.Longitude}); err != nil {
+						Type        string  `json:"type"`
+						MarkerID    string  `json:"marker_id"`
+						VehicleType string  `json:"vehicle_type"`
+						Latitude    float64 `json:"latitude"`
+						Longitude   float64 `json:"longitude"`
+					}{"driver_location_updated", id, m.VehicleType, m.Latitude, m.Longitude}); err != nil {
 						return err
 					}
 				}

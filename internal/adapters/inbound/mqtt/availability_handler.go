@@ -13,9 +13,12 @@ import (
 )
 
 type AvailabilityMessage struct {
-	DriverID  string `json:"driver_id"`
-	Status    string `json:"status"`
-	EventAtMs *int64 `json:"event_at_ms"`
+	VehicleID        vehicleID `json:"vehicle_id"`
+	VehicleType      string    `json:"vehicle_type"`
+	MatchingEligible *bool     `json:"matching_eligible"`
+	DriverID         string    `json:"driver_id"`
+	Status           string    `json:"status"`
+	EventAtMs        *int64    `json:"event_at_ms"`
 }
 
 type AvailabilityHandler struct {
@@ -98,7 +101,12 @@ func parseAvailabilityMessage(
 			fmt.Errorf("event_at_ms is required")
 	}
 
+	vehicle, err := parseVehicle(string(message.VehicleID), message.VehicleType, message.MatchingEligible)
+	if err != nil {
+		return usecase.SetAvailabilityInput{}, err
+	}
 	return usecase.SetAvailabilityInput{
+		Vehicle:  vehicle,
 		DriverID: driverID,
 		Status: domain.DriverAvailability(
 			message.Status,

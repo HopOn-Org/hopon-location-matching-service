@@ -1,5 +1,33 @@
 # Passenger live driver updates
 
+Driver MQTT location and availability payloads now require `vehicle_id`
+(a string or integer), uppercase `vehicle_type`, and boolean `matching_eligible`.
+For example, a location payload is:
+
+```json
+{"latitude":6.9271,"longitude":79.8612,"recorded_at_ms":1795824000000,"vehicle_id":456,"vehicle_type":"TUK","matching_eligible":true}
+```
+
+An offline payload on `hopon/drivers/123/availability` is:
+
+```json
+{"status":"OFFLINE","event_at_ms":1795824001000,"vehicle_id":456,"vehicle_type":"TUK","matching_eligible":true}
+```
+
+These fields are stored in `driver:123:state`. A new vehicle location activates
+the driver; an ineligible vehicle is excluded from the available index and search.
+An explicit OFFLINE event removes index membership and retains the hash for
+`REDIS_DRIVER_TTL` (default 60 seconds). Same-type location and availability events
+are rejected without refreshing that TTL. A different type can replace the offline
+vehicle immediately; its location activates it. Different-type events are rejected
+while the stored vehicle is online. An availability-first switch clears the previous
+vehicle's coordinates until the new location arrives. Existing timestamp checks
+still apply. After expiry, either type can start again. This intentionally uses
+vehicle types rather than session versions and accepts the limitations discussed:
+same-type reconnects are blocked during retention, and a delayed different-type
+event can be mistaken for a switch. MQTT publishers must send the new fields;
+payloads omitting them are rejected. Public passenger messages are unchanged.
+
 The API serves `GET /api/v1/drivers/live` as a WebSocket upgrade on the same
 port as the REST API. Use `wss://` through your TLS reverse proxy and enable
 WebSocket upgrades there. Supply `Authorization: Bearer <Keycloak access token>`;

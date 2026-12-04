@@ -114,6 +114,9 @@ func (r *DriverStateRepository) Save(
 			r.ttl.Milliseconds(),
 			oldCellID,
 			oldResolution,
+			location.Vehicle.VehicleID,
+			location.Vehicle.VehicleType,
+			strconv.FormatBool(location.Vehicle.MatchingEligible),
 		).Int()
 
 		if err != nil {
@@ -145,7 +148,12 @@ func (r *DriverStateRepository) SetAvailability(
 	driverID string,
 	status domain.DriverAvailability,
 	eventAt time.Time,
+	vehicles ...domain.Vehicle,
 ) error {
+	var vehicle domain.Vehicle
+	if len(vehicles) > 0 {
+		vehicle = vehicles[0]
+	}
 	stateKey := fmt.Sprintf(
 		"driver:%s:state",
 		driverID,
@@ -180,6 +188,9 @@ func (r *DriverStateRepository) SetAvailability(
 			oldCellID,
 			oldResolution,
 			r.freshGPSAge.Milliseconds(),
+			vehicle.VehicleID,
+			vehicle.VehicleType,
+			strconv.FormatBool(vehicle.MatchingEligible),
 		).Int()
 
 		if err != nil {

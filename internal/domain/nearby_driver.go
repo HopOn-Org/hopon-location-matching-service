@@ -3,6 +3,7 @@ package domain
 import "time"
 
 type NearbyDriver struct {
+	VehicleType    string
 	DriverID       string
 	Point          GeoPoint
 	Cell           Cell

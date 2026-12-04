@@ -12,6 +12,7 @@ import (
 )
 
 type DriverMarker struct {
+	VehicleType    string  `json:"vehicle_type"`
 	MarkerID       string  `json:"marker_id"`
 	Latitude       float64 `json:"latitude"`
 	Longitude      float64 `json:"longitude"`
@@ -37,8 +38,9 @@ func NewNearbyDriversResponse(
 				driver.DriverID,
 				now,
 			),
-			Latitude:  driver.Point.Latitude,
-			Longitude: driver.Point.Longitude,
+			VehicleType: driver.VehicleType,
+			Latitude:    driver.Point.Latitude,
+			Longitude:   driver.Point.Longitude,
 			DistanceMeters: math.Round(
 				driver.DistanceMeters*10,
 			) / 10,

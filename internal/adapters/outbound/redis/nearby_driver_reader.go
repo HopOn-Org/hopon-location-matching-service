@@ -131,6 +131,9 @@ func (r *NearbyDriverReader) FindCandidates(
 		if fields["availability"] != string(domain.DriverAvailable) {
 			continue
 		}
+		if fields["matching_eligible"] == "false" {
+			continue
+		}
 
 		lat, err := strconv.ParseFloat(fields["lat"], 64)
 		if err != nil {
@@ -186,6 +189,7 @@ func (r *NearbyDriverReader) FindCandidates(
 
 		results = append(results, domain.DriverState{
 			DriverID:     id,
+			VehicleType:  fields["vehicle_type"],
 			Point:        point,
 			Cell:         cell,
 			Availability: domain.DriverAvailable,

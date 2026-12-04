@@ -3,6 +3,7 @@ package domain
 import "time"
 
 type DriverLocation struct {
+	Vehicle    Vehicle
 	DriverID   string
 	Point      GeoPoint
 	Cell       Cell

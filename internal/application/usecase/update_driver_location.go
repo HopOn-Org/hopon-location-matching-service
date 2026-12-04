@@ -15,6 +15,7 @@ var validDriverID = regexp.MustCompile(
 )
 
 type UpdateLocationInput struct {
+	Vehicle    domain.Vehicle
 	DriverID   string
 	Point      domain.GeoPoint
 	RecordedAt time.Time
@@ -73,6 +74,7 @@ func (u *UpdateDriverLocation) Execute(
 	}
 
 	location := domain.DriverLocation{
+		Vehicle:    input.Vehicle,
 		DriverID:   input.DriverID,
 		Point:      input.Point,
 		Cell:       cell,

@@ -12,6 +12,7 @@
 -- ARGV[8]  = TTL milliseconds
 -- ARGV[9]  = expected previous cell
 -- ARGV[10] = expected previous resolution
+-- ARGV[11..13] = vehicle ID, vehicle type, matching eligible
 --
 -- Return:
 -- 0 = success
@@ -44,12 +45,38 @@ end
 local availability =
     redis.call("HGET", KEYS[1], "availability") or "OFFLINE"
 
+local oldType = redis.call("HGET", KEYS[1], "vehicle_type") or ""
+local oldVehicle = redis.call("HGET", KEYS[1], "vehicle_id") or ""
+local statusAt = tonumber(redis.call("HGET", KEYS[1], "status_event_at") or "-1")
+local hasVehicle = ARGV[12] ~= ""
+if oldType ~= "" then
+    -- Missing metadata cannot bypass the vehicle gate.
+    if not hasVehicle then return 2 end
+    if availability == "OFFLINE" and statusAt >= 0 then
+        if oldType == ARGV[12] or incomingRecordedAt <= statusAt then return 2 end
+    elseif oldType ~= ARGV[12] or oldVehicle ~= ARGV[11] then
+        return 2
+    end
+end
+
+-- A new vehicle's location activates it, including immediately after switching.
+if hasVehicle and (oldType == "" or oldType ~= ARGV[12]) then
+    availability = "AVAILABLE"
+    redis.call("HSET", KEYS[1], "availability", availability,
+        "status_event_at", ARGV[6])
+end
+if hasVehicle then
+    redis.call("HSET", KEYS[1], "vehicle_id", ARGV[11],
+        "vehicle_type", ARGV[12], "matching_eligible", ARGV[13])
+end
+
 -- Remove old membership if the cell changed,
 -- or the driver is not available.
 if oldCell ~= "" then
     if oldCell ~= ARGV[4]
         or oldResolution ~= ARGV[5]
-        or availability ~= "AVAILABLE" then
+        or availability ~= "AVAILABLE"
+        or (hasVehicle and ARGV[13] ~= "true") then
         redis.call("ZREM", KEYS[2], ARGV[1])
     end
 end
@@ -77,7 +104,7 @@ redis.call(
 redis.call("PEXPIRE", KEYS[1], ttlMs)
 
 -- Only available drivers may enter the index.
-if availability == "AVAILABLE" then
+if availability == "AVAILABLE" and (not hasVehicle or ARGV[13] == "true") then
 
     redis.call(
         "ZREMRANGEBYSCORE",

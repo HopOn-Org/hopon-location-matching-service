@@ -90,6 +90,7 @@ func (f *fakeDriverStateRepository) SetAvailability(
 	driverID string,
 	status domain.DriverAvailability,
 	eventAt time.Time,
+	vehicle ...domain.Vehicle,
 ) error {
 	return nil
 }

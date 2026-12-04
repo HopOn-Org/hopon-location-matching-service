@@ -11,11 +11,14 @@ import (
 )
 
 type LocationMessage struct {
-	DriverID     string   `json:"driver_id"`
-	Latitude     *float64 `json:"latitude"`
-	Longitude    *float64 `json:"longitude"`
-	Heading      *float64 `json:"heading,omitempty"`
-	RecordedAtMs *int64   `json:"recorded_at_ms"`
+	VehicleID        vehicleID `json:"vehicle_id"`
+	VehicleType      string    `json:"vehicle_type"`
+	MatchingEligible *bool     `json:"matching_eligible"`
+	DriverID         string    `json:"driver_id"`
+	Latitude         *float64  `json:"latitude"`
+	Longitude        *float64  `json:"longitude"`
+	Heading          *float64  `json:"heading,omitempty"`
+	RecordedAtMs     *int64    `json:"recorded_at_ms"`
 }
 
 func parseDriverID(topic, eventType string) (string, error) {
@@ -80,7 +83,12 @@ func ParseLocationMessage(
 			fmt.Errorf("driver ID does not match MQTT topic")
 	}
 
+	vehicle, err := parseVehicle(string(message.VehicleID), message.VehicleType, message.MatchingEligible)
+	if err != nil {
+		return usecase.UpdateLocationInput{}, err
+	}
 	return usecase.UpdateLocationInput{
+		Vehicle:  vehicle,
 		DriverID: driverID,
 		Point: domain.GeoPoint{
 			Latitude:  *message.Latitude,
@@ -90,4 +98,33 @@ func ParseLocationMessage(
 			*message.RecordedAtMs,
 		).UTC(),
 	}, nil
+}
+
+func parseVehicle(id, kind string, eligible *bool) (domain.Vehicle, error) {
+	if eligible == nil {
+		return domain.Vehicle{}, fmt.Errorf("matching_eligible is required")
+	}
+	vehicle := domain.Vehicle{VehicleID: id, VehicleType: kind, MatchingEligible: *eligible}
+	return vehicle, vehicle.Validate()
+}
+
+// Accept vehicle IDs as either JSON strings or integer numbers.
+type vehicleID string
+
+func (id *vehicleID) UnmarshalJSON(data []byte) error {
+	var value string
+	if len(data) > 0 && data[0] == '"' {
+		if err := json.Unmarshal(data, &value); err != nil {
+			return err
+		}
+	} else {
+		for _, c := range data {
+			if c < '0' || c > '9' {
+				return fmt.Errorf("vehicle_id must be a string or positive integer")
+			}
+		}
+		value = string(data)
+	}
+	*id = vehicleID(value)
+	return nil
 }

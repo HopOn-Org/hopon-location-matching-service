@@ -140,6 +140,7 @@ func (u *FindNearbyDrivers) Execute(
 
 		nearby = append(nearby, domain.NearbyDriver{
 			DriverID:       driver.DriverID,
+			VehicleType:    driver.VehicleType,
 			Point:          driver.Point,
 			Cell:           driver.Cell,
 			DistanceMeters: distance,

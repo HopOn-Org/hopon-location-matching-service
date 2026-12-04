@@ -16,6 +16,7 @@ type SetDriverAvailability struct {
 }
 
 type SetAvailabilityInput struct {
+	Vehicle  domain.Vehicle
 	DriverID string
 	Status   domain.DriverAvailability
 	EventAt  time.Time
@@ -71,5 +72,6 @@ func (u *SetDriverAvailability) Execute(
 		input.DriverID,
 		input.Status,
 		input.EventAt.UTC(),
+		input.Vehicle,
 	)
 }
