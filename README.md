@@ -80,3 +80,28 @@ limit and a cap of 1,000 concurrent live connections per API process. This initi
 implementation re-runs a bounded nearby query per affected subscription; capacity
 testing is needed before increasing that cap. No new environment variables are
 required; API and worker must share Redis and H3 configuration.
+
+## Matching pickup ETAs (Step 10.2)
+
+`CalculatePickupETAs` enriches the Step 10.1 candidates with optional
+`PickupETASeconds` and `PickupRoadDistanceMeters`, preserving input order and
+leaving the input slice unchanged. Missing routes leave both fields nil.
+Shortlist the nearest 10 candidates initially; both use case and adapter enforce
+a hard maximum of 50 origins per call. No automatic retries or live API calls
+occur during tests.
+
+Construct `maps.NewGoogleETAProvider(serverSideAPIKey, timeout)` once and inject
+it into `usecase.NewCalculatePickupETAs(provider)`. Pass the pickup and
+`FindMatchingDriversResult.Candidates` to `Execute`. The adapter uses Google
+Routes Compute Route Matrix with `DRIVE` and `TRAFFIC_AWARE`; DRIVE is an
+approximation for TUK vehicles. The default HTTP timeout is four seconds.
+Per-element failures remain unavailable; provider failures return an error.
+
+Runtime bootstrap and environment loading are deferred to the matching workflow.
+`GOOGLE_MAPS_API_KEY` and `GOOGLE_MATRIX_TIMEOUT` are intended configuration names,
+but are not read by the current configuration loader. Enable Routes API and supply
+a restricted server-side key when wiring it; never use a client app key.
+No dispatch endpoint, ETA ranking, or reservations are added by this step.
+
+Run `go test ./internal/application/usecase ./internal/adapters/outbound/maps`
+for the offline use-case and HTTP adapter tests.

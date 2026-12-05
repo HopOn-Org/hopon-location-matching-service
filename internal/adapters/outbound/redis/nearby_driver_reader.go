@@ -188,12 +188,14 @@ func (r *NearbyDriverReader) FindCandidates(
 		}
 
 		results = append(results, domain.DriverState{
-			DriverID:     id,
-			VehicleType:  fields["vehicle_type"],
-			Point:        point,
-			Cell:         cell,
-			Availability: domain.DriverAvailable,
-			UpdatedAt:    updatedAt,
+			VehicleID:        fields["vehicle_id"],
+			MatchingEligible: fields["matching_eligible"] == "true",
+			DriverID:         id,
+			VehicleType:      fields["vehicle_type"],
+			Point:            point,
+			Cell:             cell,
+			Availability:     domain.DriverAvailable,
+			UpdatedAt:        updatedAt,
 		})
 	}
 

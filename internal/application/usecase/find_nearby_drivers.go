@@ -54,6 +54,10 @@ func (u *FindNearbyDrivers) Execute(
 	ctx context.Context,
 	input FindNearbyDriversInput,
 ) (FindNearbyDriversResult, error) {
+	return u.execute(ctx, input, nil)
+}
+
+func (u *FindNearbyDrivers) execute(ctx context.Context, input FindNearbyDriversInput, eligible func(domain.DriverState) bool) (FindNearbyDriversResult, error) {
 
 	if err := ctx.Err(); err != nil {
 		return FindNearbyDriversResult{}, err
@@ -77,7 +81,8 @@ func (u *FindNearbyDrivers) Execute(
 			fmt.Errorf("invalid nearby search limit")
 	}
 
-	if u.config.Freshness <= 0 ||
+	if math.IsNaN(u.config.MaxRadiusMeters) || math.IsInf(u.config.MaxRadiusMeters, 0) || u.config.MaxRadiusMeters <= 0 ||
+		u.config.MaxResults <= 0 || u.config.MaxResults > u.config.MaxCandidates || u.config.Freshness <= 0 ||
 		u.config.MaxCells <= 0 ||
 		u.config.MaxCandidates <= 0 ||
 		u.config.QueryTimeout <= 0 {
@@ -120,6 +125,12 @@ func (u *FindNearbyDrivers) Execute(
 	nearby := make([]domain.NearbyDriver, 0)
 
 	for _, driver := range candidates {
+		if eligible != nil && !eligible(driver) {
+			continue
+		}
+		if driver.Point.Validate() != nil {
+			continue
+		}
 		if driver.Availability != domain.DriverAvailable {
 			continue
 		}
@@ -139,6 +150,7 @@ func (u *FindNearbyDrivers) Execute(
 		}
 
 		nearby = append(nearby, domain.NearbyDriver{
+			VehicleID:      driver.VehicleID,
 			DriverID:       driver.DriverID,
 			VehicleType:    driver.VehicleType,
 			Point:          driver.Point,
