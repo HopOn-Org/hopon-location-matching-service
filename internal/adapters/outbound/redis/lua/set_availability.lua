@@ -15,7 +15,7 @@
 -- 0 = success
 -- 1 = cell changed; retry
 -- 2 = stale status event
--- 3 = active ride controls availability
+-- 4 = intent recorded; matching-controlled availability preserved
 
 local cell =
     redis.call("HGET", KEYS[1], "h3_cell") or ""
@@ -49,13 +49,8 @@ local currentAvailability =
         "availability"
     ) or "OFFLINE"
 
--- Driver commands cannot override matching/ride states.
-if currentAvailability == "RESERVED"
-    or currentAvailability == "BUSY" then
-    return 3
-end
-
 local requested = ARGV[2]
+if requested ~= "AVAILABLE" and requested ~= "OFFLINE" then return 2 end
 
 local oldType = redis.call("HGET", KEYS[1], "vehicle_type") or ""
 local oldVehicle = redis.call("HGET", KEYS[1], "vehicle_id") or ""
@@ -76,6 +71,14 @@ if hasVehicle then
     redis.call("HSET", KEYS[1], "vehicle_id", ARGV[9],
         "vehicle_type", ARGV[10], "matching_eligible", ARGV[11])
 end
+-- Apply the existing vehicle/event gates before recording intent. Drivers cannot
+-- switch vehicles while RESERVED/BUSY or bypass verification with missing data.
+if currentAvailability == "RESERVED" or currentAvailability == "BUSY" then
+    redis.call("HSET", KEYS[1], "availability_intent", requested, "status_event_at", ARGV[3])
+    local ttl = redis.call("PTTL", KEYS[1])
+    if ttl >= 0 and ttl < tonumber(ARGV[5]) then redis.call("PEXPIRE", KEYS[1], tonumber(ARGV[5])) end
+    return 4
+end
 -- Never reuse the previous vehicle's coordinates for the newly selected one.
 if switching then
     redis.call("HDEL", KEYS[1], "lat", "lng", "h3_cell", "h3_resolution",
@@ -86,6 +89,7 @@ redis.call(
     "HSET",
     KEYS[1],
     "availability", requested,
+    "availability_intent", requested,
     "status_event_at", ARGV[3]
 )
 

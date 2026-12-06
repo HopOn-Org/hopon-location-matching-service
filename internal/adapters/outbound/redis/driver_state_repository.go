@@ -209,6 +209,8 @@ func (r *DriverStateRepository) SetAvailability(
 			return domain.ErrStaleEvent
 		case 3:
 			return domain.ErrDriverOnRide
+		case 4:
+			return nil
 		default:
 			return fmt.Errorf(
 				"unexpected availability result: %d",

@@ -29,8 +29,11 @@ type WorkerConfig struct {
 	GPSMaxAge        time.Duration
 	GPSMaxFutureSkew time.Duration
 
-	CleanupInterval  time.Duration
-	CleanupScanCount int64
+	CleanupInterval              time.Duration
+	CleanupScanCount             int64
+	ReservationRecoveryInterval  time.Duration
+	ReservationRecoveryBatchSize int
+	ReservationMaxGPSAge         time.Duration
 }
 
 func LoadWorker() (WorkerConfig, error) {
@@ -84,6 +87,10 @@ func LoadWorker() (WorkerConfig, error) {
 	}
 
 	// Validate timing configuration.
+	recoveryInterval, recoveryBatch, recoveryGPSAge, err := loadReservationRecoveryConfig()
+	if err != nil {
+		return WorkerConfig{}, err
+	}
 	if ttl < time.Second ||
 		maxAge <= 0 ||
 		maxAge >= ttl ||
@@ -124,9 +131,28 @@ func LoadWorker() (WorkerConfig, error) {
 		GPSMaxAge:        maxAge,
 		GPSMaxFutureSkew: maxFuture,
 
-		CleanupInterval:  interval,
-		CleanupScanCount: scanCount,
+		CleanupInterval:              interval,
+		CleanupScanCount:             scanCount,
+		ReservationRecoveryInterval:  recoveryInterval,
+		ReservationRecoveryBatchSize: recoveryBatch,
+		ReservationMaxGPSAge:         recoveryGPSAge,
 	}, nil
+}
+
+func loadReservationRecoveryConfig() (time.Duration, int, time.Duration, error) {
+	interval, err := durationEnv("RESERVATION_RECOVERY_INTERVAL", "2s")
+	if err != nil || interval <= 0 {
+		return 0, 0, 0, fmt.Errorf("invalid RESERVATION_RECOVERY_INTERVAL")
+	}
+	batch, err := strconv.Atoi(getEnv("RESERVATION_RECOVERY_BATCH_SIZE", "100"))
+	if err != nil || batch <= 0 || batch > 500 {
+		return 0, 0, 0, fmt.Errorf("invalid RESERVATION_RECOVERY_BATCH_SIZE")
+	}
+	age, err := durationEnv("RESERVATION_MAX_GPS_AGE", getEnv("SEARCH_FRESHNESS", "30s"))
+	if err != nil || age < time.Millisecond {
+		return 0, 0, 0, fmt.Errorf("invalid RESERVATION_MAX_GPS_AGE")
+	}
+	return interval, batch, age, nil
 }
 
 func durationEnv(

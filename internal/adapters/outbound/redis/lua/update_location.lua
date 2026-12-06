@@ -63,6 +63,7 @@ end
 if hasVehicle and (oldType == "" or oldType ~= ARGV[12]) then
     availability = "AVAILABLE"
     redis.call("HSET", KEYS[1], "availability", availability,
+        "availability_intent", "AVAILABLE",
         "status_event_at", ARGV[6])
 end
 if hasVehicle then
@@ -101,7 +102,12 @@ redis.call(
     "updated_at", ARGV[7]
 )
 
-redis.call("PEXPIRE", KEYS[1], ttlMs)
+local stateTTL = redis.call("PTTL", KEYS[1])
+if availability ~= "RESERVED" and availability ~= "BUSY" then
+    redis.call("PEXPIRE", KEYS[1], ttlMs)
+elseif stateTTL >= 0 and stateTTL < ttlMs then
+    redis.call("PEXPIRE", KEYS[1], ttlMs)
+end
 
 -- Only available drivers may enter the index.
 if availability == "AVAILABLE" and (not hasVehicle or ARGV[13] == "true") then

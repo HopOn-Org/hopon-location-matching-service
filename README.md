@@ -105,3 +105,86 @@ No dispatch endpoint, ETA ranking, or reservations are added by this step.
 
 Run `go test ./internal/application/usecase ./internal/adapters/outbound/maps`
 for the offline use-case and HTTP adapter tests.
+
+## Atomic reservations (Step 10.4)
+
+Inject `redis.NewReservationRepository(sharedRedisClient)` into
+`usecase.NewReserveDriver(repository, 20*time.Second, 30*time.Second)` and pass
+the ranked candidates with the trusted ride UUID and requested vehicle type.
+Candidate conflicts advance to the next driver; ride conflicts, inconsistent
+state and infrastructure errors stop the operation. A reservation is a temporary
+lease, not driver acceptance or a Ride Service assignment.
+
+The Lua script rechecks current vehicle metadata, explicit eligibility, GPS
+freshness, cell and available-index membership, then creates driver and ride
+leases, sets `RESERVED`, removes H3 membership, and publishes the existing
+availability notification. Same-pair retries reuse the token and expiry. The
+lease is bounded to 30 seconds; the state hash is retained through the lease plus
+60 seconds. The current multi-key layout requires standalone Redis.
+
+Lease expiry removes the two temporary keys **without restoring availability**.
+The Step 10.5 recovery worker reconciles the durable state and deadline index
+before restoring availability. Driver offers remain a later workflow.
+
+For real Redis tests, start an isolated instance (never the deployed Redis):
+
+```powershell
+docker run --rm --name hopon-redis-test -p 127.0.0.1:6399:6379 redis:7.4-alpine
+```
+
+In another PowerShell session:
+
+```powershell
+$env:HOPON_TEST_REDIS_ADDR = "127.0.0.1:6399"
+go test ./internal/adapters/outbound/redis -run TestReservationRepository -count=1 -v
+go test -race ./internal/application/usecase -run TestReserveDriver
+```
+
+Tests permit only `127.0.0.1:6399` or `localhost:6399`, use unique keys, and clean
+up their own fixtures without flushing Redis. They cover driver and ride races,
+concurrent retries, state rejection, MQTT guards, and expiry boundaries.
+
+## Reservation release and recovery (Step 10.5)
+
+Reservations also store `reserved_ride_id`, `reservation_id`, and
+`reservation_expires_at_ms` in the driver hash and a driver deadline in
+`hopon:reservations:deadlines`. These survive temporary lease-key expiry until
+the state hash's normal TTL expires. The deadline index has no expiry; it is
+cleaned by successful reconciliation or orphan cleanup.
+
+`ReleaseDriverReservation` requires the exact ride, driver and owner token from
+the trusted matching workflow. `RecoverExpiredReservations` uses Redis time and
+processes a bounded batch. Both use the same atomic Lua finalization checks.
+Late releases cannot unlock a newer reservation, and recovery never changes
+`BUSY` to `AVAILABLE`. Drivers return to AVAILABLE only with AVAILABLE intent,
+explicit verified eligibility, valid metadata/coordinates and fresh GPS;
+otherwise a RESERVED driver becomes OFFLINE. Vehicle and event-order gates are
+preserved when recording intent during RESERVED/BUSY. GPS and intent updates do
+not shorten the reservation-protected state TTL.
+
+The existing MQTT worker runs recovery immediately at startup and periodically,
+sharing its Redis client, context, logger and joined shutdown. No additional
+service is required. Optional environment overrides (defaults work without an
+`.env` change):
+
+| Variable | Default |
+| --- | --- |
+| `RESERVATION_RECOVERY_INTERVAL` | `2s` |
+| `RESERVATION_RECOVERY_BATCH_SIZE` | `100` (maximum `500`) |
+| `RESERVATION_MAX_GPS_AGE` | `SEARCH_FRESHNESS`, otherwise `30s` |
+
+The reservation lease remains a constructor argument (recommended `20s`, maximum
+`30s`); `DRIVER_RESERVATION_TTL` is not read until the dispatch workflow is wired.
+Each recovery pass has a five-second timeout. Inconsistent entries are retained
+for inspection and reported with driver IDs; recovery never guesses ownership.
+
+Deploy compatible API/worker scripts together after draining Step 10.4 leases.
+Older RESERVED hashes without ownership metadata/deadlines require separate
+inspection and reconciliation; this worker deliberately does not unlock them.
+This step does not implement driver acceptance or the transition to BUSY.
+
+```powershell
+$env:HOPON_TEST_REDIS_ADDR = "127.0.0.1:6399"
+go test ./internal/adapters/outbound/redis -run 'TestReservationRepository|TestReservationLifecycle' -count=1 -v
+go test -race ./internal/application/usecase ./internal/adapters/outbound/redis ./internal/adapters/inbound/scheduler
+```

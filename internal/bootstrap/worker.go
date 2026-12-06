@@ -109,13 +109,21 @@ func RunWorker(ctx context.Context) error {
 	)
 
 	workerCtx, stop := context.WithCancel(ctx)
+	recoveryWorker := scheduleradapter.NewReservationRecoveryWorker(
+		usecase.NewRecoverExpiredReservations(redisadapter.NewReservationRepository(redisClient), cfg.ReservationRecoveryBatchSize, cfg.ReservationMaxGPSAge),
+		log, cfg.ReservationRecoveryInterval,
+	)
 
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
 
 	go func() {
 		defer wg.Done()
 		cleanupWorker.Run(workerCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		recoveryWorker.Run(workerCtx)
 	}()
 
 	defer func() {
