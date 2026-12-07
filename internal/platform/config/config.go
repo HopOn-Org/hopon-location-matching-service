@@ -14,6 +14,7 @@ import (
 )
 
 type WorkerConfig struct {
+	Offers                OfferConfig
 	MQTTBrokerURL         string
 	MQTTClientID          string
 	MQTTUsername          string
@@ -38,6 +39,10 @@ type WorkerConfig struct {
 
 func LoadWorker() (WorkerConfig, error) {
 	loadDotEnv()
+	offers, err := loadOfferConfig()
+	if err != nil {
+		return WorkerConfig{}, err
+	}
 
 	// Validate H3 resolution.
 	resolution, err := strconv.Atoi(
@@ -101,6 +106,7 @@ func LoadWorker() (WorkerConfig, error) {
 	}
 
 	return WorkerConfig{
+		Offers: offers,
 		MQTTBrokerURL: getEnv(
 			"MQTT_BROKER_URL",
 			"tcp://127.0.0.1:1883",
@@ -182,7 +188,8 @@ func getEnv(key, fallback string) string {
 }
 
 type APIConfig struct {
-	Port string
+	Offers OfferConfig
+	Port   string
 
 	RedisURL     string
 	H3Resolution int
@@ -205,6 +212,10 @@ type APIConfig struct {
 
 func LoadAPI() (APIConfig, error) {
 	loadDotEnv()
+	offers, err := loadOfferConfig()
+	if err != nil {
+		return APIConfig{}, err
+	}
 
 	port := getEnv("PORT", "8090")
 	portNumber, err := strconv.Atoi(port)
@@ -299,7 +310,8 @@ func LoadAPI() (APIConfig, error) {
 	}
 
 	return APIConfig{
-		Port: port,
+		Offers: offers,
+		Port:   port,
 
 		RedisURL: getEnv(
 			"REDIS_URL",

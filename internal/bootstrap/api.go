@@ -5,6 +5,7 @@ import (
 	"fmt"
 	wsadapter "hopon-location-matching-service/internal/adapters/inbound/websocket"
 	"net"
+	"net/http"
 
 	httpadapter "hopon-location-matching-service/internal/adapters/inbound/http"
 	"hopon-location-matching-service/internal/adapters/inbound/http/handlers"
@@ -109,11 +110,21 @@ func RunAPI(ctx context.Context) error {
 	go hub.Run(liveCtx, changes)
 	liveHandler := wsadapter.NewHandler(liveCtx, hub, findNearby, geoIndexer,
 		cfg.MarkerSecret, cfg.SearchMaxRadiusMeters, cfg.SearchMaxCells, cfg.SearchMaxResults)
+	var offerHandler http.Handler
+	if cfg.Offers.Enabled {
+		offers, offerRepo := newDriverOffers(redisClient, cfg.Offers)
+		verifier, err := wsadapter.NewKeycloakDriverVerifier(jwksCtx, cfg.Offers.JWKSURL, cfg.Offers.Issuer, cfg.Offers.Audience, cfg.Offers.DriverClientID, cfg.Offers.IdentityURL)
+		if err != nil {
+			return fmt.Errorf("initialize driver authentication: %w", err)
+		}
+		offerHandler = &wsadapter.DriverOfferHandler{Verifier: verifier, Offers: offers, Events: offerRepo, AllowedOrigins: cfg.Offers.AllowedOrigins, Context: liveCtx}
+	}
 	router := httpadapter.NewRouter(
 		locationHandler,
 		healthHandler,
 		validator,
 		liveHandler,
+		offerHandler,
 	)
 
 	// 8. Create and start the HTTP server.

@@ -181,7 +181,111 @@ for inspection and reported with driver IDs; recovery never guesses ownership.
 Deploy compatible API/worker scripts together after draining Step 10.4 leases.
 Older RESERVED hashes without ownership metadata/deadlines require separate
 inspection and reconciliation; this worker deliberately does not unlock them.
-This step does not implement driver acceptance or the transition to BUSY.
+Driver acceptance and confirmation are implemented in Step 10.6 below.
+
+## Driver ride offers (Step 10.6)
+
+`DriverOffers.Publish` takes a successful Step 10.4 reservation and the trusted
+pickup location. It stores an offer until the reservation's Redis-time deadline.
+No ownership token, driver UUID or vehicle UUID is serialized to the Driver App.
+Pickup coordinates use `latitude` and `longitude`.
+
+`GET /ws/v1/driver/offers` accepts a native WebSocket handshake with an
+`Authorization: Bearer ...` header. Query-string credentials are rejected.
+The JWT must have the configured issuer/audience, DRIVER role and Driver App
+authorized client. Because the identity database's driver UUID differs from the
+Keycloak subject, the verified token is used to resolve `/api/v1/drivers/me` at
+Identity Service. Its returned driver/user association determines the private
+channel; a driver ID from a WebSocket frame is never trusted. Identity mappings
+are cached for at most one minute and never beyond token expiration. JWT checks
+are repeated during the session; this is local JWT validation, not immediate
+Keycloak session-revocation introspection.
+
+The handler subscribes before replay, follows Gorilla's single-writer rule, and
+reloads authoritative state on Pub/Sub invalidations and every five seconds.
+Pub/Sub payloads are never forwarded to clients. This also replays PENDING or
+CONFIRMED assignment state after reconnect. It has heartbeat/read deadlines,
+frame/rate limits, bounded queues, an explicit browser-origin allowlist and a
+1,000-connection cap per handler. Shutdown or failed authentication closes the
+socket and unblocks its reader.
+
+Messages:
+
+| Direction | Type | Fields |
+| --- | --- | --- |
+| Server | `ride.offer` | `offer`: `offer_id`, `ride_id`, `pickup`, `expires_at` |
+| Driver | `ride.offer.accept` / `ride.offer.reject` | `ride_id`, `offer_id` |
+| Server | `ride.offer.pending` | `ride_id`, `offer_id` |
+| Server | `ride.offer.accepted` / `ride.assigned` | `ride_id`, `offer_id` |
+| Server | `ride.offer.rejected` / `ride.offer.error` | `ride_id`, `offer_id`, optional `error` |
+| Server | `ride.offer.none` | Clear a previously displayed active offer |
+
+Acceptance atomically creates `ride:<ride_id>:confirmation` and a due entry in
+`hopon:assignments:pending` before contacting Ride Service. A provisional BUSY
+state with `assignment_pending=1` protects the driver from expiry/reassignment.
+Pending metadata and the driver hash persist without a TTL; MQTT GPS updates
+preserve that protection. The normal reservation recovery cannot remove this
+ownership. Ride-level reservation checks also reject pending/confirmed rides.
+
+The service-account HTTP client uses client credentials, caches tokens, prevents
+credential-bearing redirects, and calls the existing `/internal/v1/rides/{id}/assign`
+endpoint with `driver_id`, `vehicle_id` and `Idempotency-Key`. Only HTTP 200 with
+the matching persisted IDs and an assigned/active/completed status can confirm.
+Timeouts, conflicts, cancellation and other failures stay pending for explicit
+reconciliation; they never automatically free the driver. The retry worker runs
+at startup and periodically on the existing shared Redis client. Successful
+confirmation records `active_ride_id` and publishes a driver notification.
+Confirmed receipts are retained for 24 hours; the actual ride lifecycle must
+eventually release BUSY and clear `active_ride_id`.
+
+Driver offers default to disabled so existing deployments require no new secrets.
+Set these environment values in both API and worker when ready (no `.env` files
+are modified by this implementation):
+
+| Variable | Value/default |
+| --- | --- |
+| `DRIVER_OFFERS_ENABLED` | `true` to enable |
+| `RIDE_SERVICE_URL` | Required trusted HTTPS base URL |
+| `IDENTITY_SERVICE_URL` | Required trusted HTTPS base URL |
+| `KEYCLOAK_ISSUER` | Required realm issuer |
+| `KEYCLOAK_JWKS_URL` / `KEYCLOAK_TOKEN_URL` | Derived from issuer unless overridden |
+| `KEYCLOAK_LOCATION_AUDIENCE` | Existing `KEYCLOAK_AUDIENCE`, otherwise `hopon-location-matching-service` |
+| `KEYCLOAK_DRIVER_CLIENT_ID` | `hopon-driver-app` |
+| `MATCHING_SERVICE_CLIENT_ID` | `hopon-location-matching-service` |
+| `MATCHING_SERVICE_CLIENT_SECRET` | Required; inject from Secret Manager |
+| `ASSIGNMENT_CONFIRMATION_RETRY_INTERVAL` | `5s` |
+| `DRIVER_OFFER_ALLOWED_ORIGINS` | Empty; comma-separated actual Driver App origins only |
+
+The Driver App token must include both the Location and Identity API audiences.
+The service account must have MATCHING_SERVICE and the Ride API audience. No
+deployed Keycloak configuration is changed automatically. Remote URLs require
+HTTPS; local HTTP is allowed only for tests/development on localhost.
+
+The companion Ride Service change makes identical assignment callbacks
+idempotent, including concurrent retries, without treating CANCELLED or
+NO_DRIVER_FOUND as confirmation. The companion native Driver App card uses its
+existing token refresh flow, expiry countdown and accept/decline controls;
+background push delivery and browser ticket authentication remain future work.
+
+This is the offer slice starting from an existing reservation. The incoming
+`/internal/v1/matches` queue/coordinator, next-candidate dispatch, `/no-driver`,
+passenger cancellation and confirmed-trip cleanup remain Step 10.7. Existing
+Driver App availability-session integration must also be verified before a live
+booking test. Deploy compatible reservation/offer scripts together after draining
+older leases. No live callback, Keycloak configuration change or deployment is
+performed by the test suite.
+
+```powershell
+$env:HOPON_TEST_REDIS_ADDR = "127.0.0.1:6399"
+go test ./... -count=1
+go test -race ./internal/application/usecase ./internal/adapters/inbound/websocket ./internal/adapters/outbound/redis ./internal/adapters/outbound/ride
+```
+
+The Redis/WebSocket integration test simulates a saved Ride Service assignment
+whose callback response fails, then verifies pending replay, callback retry and
+the eventual `ride.assigned` notification. Signed-JWT tests use a local JWKS and
+Identity endpoint; production Keycloak/Ride Service end-to-end verification is
+still required with your deployed audiences and credentials.
 
 ```powershell
 $env:HOPON_TEST_REDIS_ADDR = "127.0.0.1:6399"

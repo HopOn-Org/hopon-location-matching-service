@@ -116,6 +116,12 @@ func RunWorker(ctx context.Context) error {
 
 	var wg sync.WaitGroup
 	wg.Add(2)
+	if cfg.Offers.Enabled {
+		offers, _ := newDriverOffers(redisClient, cfg.Offers)
+		confirmationWorker := scheduleradapter.NewAssignmentConfirmationWorker(offers, log, cfg.Offers.RetryInterval)
+		wg.Add(1)
+		go func() { defer wg.Done(); confirmationWorker.Run(workerCtx) }()
+	}
 
 	go func() {
 		defer wg.Done()

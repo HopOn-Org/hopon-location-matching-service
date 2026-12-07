@@ -44,5 +44,8 @@ func NewRouter(
 		))
 	}
 
+	if len(liveHandlers) > 1 && liveHandlers[1] != nil {
+		mux.Handle("GET /ws/v1/driver/offers", liveHandlers[1])
+	}
 	return mux
 }

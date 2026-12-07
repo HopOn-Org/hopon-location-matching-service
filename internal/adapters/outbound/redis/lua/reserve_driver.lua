@@ -8,13 +8,15 @@
 local function rejected(code) return {code, "", "0"} end
 
 -- Validate types before any mutation: Lua runtime errors do not undo writes.
-for i = 1, 5 do
+for i = 1, 6 do
     local kind = redis.call("TYPE", KEYS[i]).ok
     local expected = "hash"
-    if i >= 4 then expected = "zset" end
+    if i == 4 or i == 5 then expected = "zset" end
     if kind ~= "none" and kind ~= expected then return rejected(9) end
 end
 
+-- Pending/confirmed assignment ownership outlives temporary reservation keys.
+if redis.call("EXISTS", KEYS[6]) == 1 then return rejected(4) end
 local clock = redis.call("TIME")
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 local leaseMs = tonumber(ARGV[6])
@@ -60,6 +62,7 @@ if driverLeaseExists or rideLeaseExists then
 end
 
 if redis.call("HGET", KEYS[1], "availability") ~= "AVAILABLE" then return rejected(2) end
+if redis.call("HEXISTS",KEYS[1],"assignment_pending")==1 or redis.call("HEXISTS",KEYS[1],"active_ride_id")==1 then return rejected(9) end
 -- Legacy or corrupt ownership must be reconciled, never overwritten.
 if redis.call("HEXISTS", KEYS[1], "reservation_id") == 1
     or redis.call("HEXISTS", KEYS[1], "reserved_ride_id") == 1

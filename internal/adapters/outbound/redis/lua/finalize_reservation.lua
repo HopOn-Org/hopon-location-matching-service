@@ -25,6 +25,11 @@ local cell = redis.call("HGET", KEYS[1], "h3_cell") or ""
 local resolution = redis.call("HGET", KEYS[1], "h3_resolution") or ""
 if cell ~= ARGV[5] or resolution ~= ARGV[6] then return 6 end
 local availability = redis.call("HGET", KEYS[1], "availability") or "OFFLINE"
+-- A pending cross-service confirmation owns this driver, even if an old deadline reappears.
+if redis.call("HGET", KEYS[1], "assignment_pending") == "1" then
+    if mode == "release" then return 5 end
+    return 4
+end
 local storedRide = redis.call("HGET", KEYS[1], "reserved_ride_id")
 local storedToken = redis.call("HGET", KEYS[1], "reservation_id")
 local expiry = tonumber(redis.call("HGET", KEYS[1], "reservation_expires_at_ms") or "")

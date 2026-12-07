@@ -19,9 +19,10 @@ type RealmAccess struct {
 type Claims struct {
 	jwt.RegisteredClaims
 
-	AuthorizedParty string      `json:"azp"`
-	TokenType       string      `json:"typ"`
-	RealmAccess     RealmAccess `json:"realm_access"`
+	AuthorizedParty string                 `json:"azp"`
+	TokenType       string                 `json:"typ"`
+	RealmAccess     RealmAccess            `json:"realm_access"`
+	ResourceAccess  map[string]RealmAccess `json:"resource_access"`
 }
 
 func (c *Claims) HasRole(role string) bool {
@@ -38,6 +39,18 @@ type Validator struct {
 	issuer        string
 	audience      string
 	allowedClient string
+}
+
+func (c *Claims) HasRoleForAudience(role, audience string) bool {
+	if c.HasRole(role) {
+		return true
+	}
+	for _, r := range c.ResourceAccess[audience].Roles {
+		if r == role {
+			return true
+		}
+	}
+	return false
 }
 
 func NewValidator(

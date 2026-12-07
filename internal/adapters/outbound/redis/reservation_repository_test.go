@@ -263,7 +263,7 @@ func TestReservationRepositoryCellChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Simulate movement between the adapter's pre-read and Lua execution.
-	reply, err := reserveDriverScript.Run(ctx, c, []string{f.StateKey, f.DriverKey, reservationRideKey(req.RideID), f.IndexKey, reservationDeadlineIndexKey}, f.DriverID, req.RideID, f.VehicleID, "MINI", "0123456789abcdef0123456789abcdef", 20000, 30000, f.Cell.ID, 9, 5000, 80000).Result()
+	reply, err := reserveDriverScript.Run(ctx, c, []string{f.StateKey, f.DriverKey, reservationRideKey(req.RideID), f.IndexKey, reservationDeadlineIndexKey, rideConfirmationKey(req.RideID)}, f.DriverID, req.RideID, f.VehicleID, "MINI", "0123456789abcdef0123456789abcdef", 20000, 30000, f.Cell.ID, 9, 5000, 80000).Result()
 	if err != nil {
 		t.Fatal(err)
 	}

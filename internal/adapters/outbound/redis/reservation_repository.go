@@ -140,6 +140,7 @@ func (r *ReservationRepository) TryReserve(ctx context.Context, request domain.R
 			reservationRideKey(request.RideID),
 			cellIndexKey(cell),
 			reservationDeadlineIndexKey,
+			rideConfirmationKey(request.RideID),
 		},
 		request.DriverID,
 		request.RideID,
