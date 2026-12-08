@@ -1,6 +1,6 @@
 steps:
   - id: "Run Go tests"
-    name: "golang:1.26-bookworm"
+    name: "golang:1.27.3-bookworm"
     entrypoint: "bash"
     args:
       - "-c"
