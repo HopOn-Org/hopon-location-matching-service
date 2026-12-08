@@ -29,7 +29,23 @@ type AssignmentClient struct {
 var _ ports.RideAssignmentClient = (*AssignmentClient)(nil)
 
 func NewAssignmentClient(base, token, id, secret string) *AssignmentClient {
-	return &AssignmentClient{BaseURL: strings.TrimRight(base, "/"), TokenURL: token, ClientID: id, ClientSecret: secret, HTTP: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &AssignmentClient{
+		BaseURL:      strings.TrimRight(base, "/"),
+		TokenURL:     token,
+		ClientID:     id,
+		ClientSecret: secret,
+
+		HTTP: &http.Client{
+			Timeout: 15 * time.Second,
+
+			CheckRedirect: func(
+				req *http.Request,
+				via []*http.Request,
+			) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}
 }
 
 func safeServiceURL(raw string) bool {
