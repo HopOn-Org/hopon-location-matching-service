@@ -29,8 +29,15 @@ func (c *AssignmentClient) dispatchRequest(ctx context.Context, method, id, suff
 		req.Header.Set("Idempotency-Key", id)
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
-			return ErrAssignmentHTTP
+			return fmt.Errorf(
+				"dispatch request failed: method=%s path=%s error=%v: %w",
+				method,
+				suffix,
+				err,
+				ErrAssignmentHTTP,
+			)
 		}
+
 		if resp.StatusCode == 401 && attempt == 0 {
 			resp.Body.Close()
 			c.mu.Lock()
@@ -44,11 +51,23 @@ func (c *AssignmentClient) dispatchRequest(ctx context.Context, method, id, suff
 			resp.Body.Close()
 			return fmt.Errorf("dispatch callback HTTP %d: %w", resp.StatusCode, ErrAssignmentHTTP)
 		}
+
 		if result != nil {
 			err = decodeBody(resp.Body, result, 65536)
 		} else {
 			_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 65536))
 		}
+
+		if err != nil {
+			err = fmt.Errorf(
+				"dispatch response processing failed: method=%s path=%s status=%d: %w",
+				method,
+				suffix,
+				resp.StatusCode,
+				err,
+			)
+		}
+
 		resp.Body.Close()
 		return err
 	}
