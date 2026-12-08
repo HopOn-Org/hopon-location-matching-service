@@ -38,12 +38,15 @@ const reservationFutureSkew = 5 * time.Second
 
 // ReservationRepository uses multi-key Lua scripts on standalone Redis.
 // The current state/ride/driver/H3 key layout is not Redis Cluster compatible.
-type ReservationRepository struct{ client *goredis.Client }
+type ReservationRepository struct {
+	client               *goredis.Client
+	requireOnlineSession bool
+}
 
 var _ ports.DriverReservationRepository = (*ReservationRepository)(nil)
 
-func NewReservationRepository(client *goredis.Client) *ReservationRepository {
-	return &ReservationRepository{client: client}
+func NewReservationRepository(client *goredis.Client, requireSession ...bool) *ReservationRepository {
+	return &ReservationRepository{client: client, requireOnlineSession: len(requireSession) > 0 && requireSession[0]}
 }
 func reservationStateKey(id string) string  { return "driver:" + id + ":state" }
 func reservationDriverKey(id string) string { return "driver:" + id + ":reservation" }
@@ -131,6 +134,10 @@ func (r *ReservationRepository) TryReserve(ctx context.Context, request domain.R
 		return empty, err
 	}
 
+	lease := ports.DispatchLeaseFromContext(ctx)
+	if lease.Token != "" && lease.RideID != request.RideID {
+		return empty, domain.ErrDispatchLocked
+	}
 	leaseMs := request.LeaseTTL.Milliseconds()
 	reply, err := reserveDriverScript.Run(
 		ctx,
@@ -141,6 +148,7 @@ func (r *ReservationRepository) TryReserve(ctx context.Context, request domain.R
 			cellIndexKey(cell),
 			reservationDeadlineIndexKey,
 			rideConfirmationKey(request.RideID),
+			dispatchStateKey(request.RideID), dispatchLockKey(request.RideID),
 		},
 		request.DriverID,
 		request.RideID,
@@ -152,7 +160,7 @@ func (r *ReservationRepository) TryReserve(ctx context.Context, request domain.R
 		cell.ID,
 		strconv.Itoa(cell.Resolution),
 		reservationFutureSkew.Milliseconds(),
-		leaseMs+60000).Result()
+		leaseMs+60000, lease.Token, strconv.FormatBool(r.requireOnlineSession)).Result()
 
 	if err != nil {
 		return empty, fmt.Errorf("execute atomic reservation: %w", err)

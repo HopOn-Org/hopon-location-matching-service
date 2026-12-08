@@ -43,7 +43,8 @@ func TestDriverOffersRedisWebSocketConfirmationRecovery(t *testing.T) {
 	index := "h3:9:abcdef987654321:available"
 	cleanup := func() {
 		q := context.Background()
-		c.Del(q, state, driverLease, rideLease, "driver:"+driver+":offer", "ride:"+ride+":confirmation")
+		c.Del(q, "hopon:dispatch:"+ride+":state", "hopon:dispatch:"+ride+":tried", state, driverLease, rideLease, "driver:"+driver+":offer", "ride:"+ride+":confirmation")
+		c.ZRem(q, "hopon:dispatch:due", ride)
 		c.ZRem(q, index, driver)
 		c.ZRem(q, "hopon:reservations:deadlines", driver)
 		c.ZRem(q, "hopon:assignments:pending", ride)
@@ -60,6 +61,13 @@ func TestDriverOffersRedisWebSocketConfirmationRecovery(t *testing.T) {
 	lease, err := reservations.TryReserve(ctx, domain.ReserveDriverRequest{RideID: ride, DriverID: driver, VehicleID: vehicle, VehicleType: "MINI", LeaseTTL: 20 * time.Second, MaxGPSAge: 30 * time.Second})
 	if err != nil {
 		t.Fatal(err)
+	}
+	store := redisadapter.NewRedisDispatchRepository(c)
+	if _, e := store.Enqueue(ctx, domain.MatchDispatchRequest{RideID: ride, Pickup: domain.GeoPoint{Latitude: 6.9271, Longitude: 79.8612}, VehicleType: "MINI"}, time.Minute); e != nil {
+		t.Fatal(e)
+	}
+	if ok, e := store.AttachOffer(ctx, ride, lease); e != nil || !ok {
+		t.Fatal(e)
 	}
 	var persisted, tokenCalls atomic.Bool
 	callback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

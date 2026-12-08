@@ -15,10 +15,16 @@ for i = 1, 6 do
     if kind ~= "none" and kind ~= expected then return rejected(9) end
 end
 
+-- Optional dispatch lease fences worker reservations; standalone reservation API remains supported.
+if ARGV[12] and ARGV[12]~="" then
+ if redis.call("GET",KEYS[8])~=ARGV[12] or redis.call("HGET",KEYS[7],"status")~="SEARCHING" then return rejected(4) end
+end
 -- Pending/confirmed assignment ownership outlives temporary reservation keys.
 if redis.call("EXISTS", KEYS[6]) == 1 then return rejected(4) end
 local clock = redis.call("TIME")
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+if redis.call("HEXISTS",KEYS[1],"online_session_id")==1 and tonumber(redis.call("HGET",KEYS[1],"online_session_expires_at_ms") or "0")<=now then return rejected(2) end
+if ARGV[13]=="true" and redis.call("HEXISTS",KEYS[1],"online_session_id")==0 then return rejected(2) end
 local leaseMs = tonumber(ARGV[6])
 local ageMs = tonumber(ARGV[7])
 local skewMs = tonumber(ARGV[10])

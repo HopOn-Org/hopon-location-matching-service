@@ -1,0 +1,73 @@
+steps:
+  - id: "Run Go tests"
+    name: "golang:1.26-bookworm"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - "go test ./..."
+
+  - id: "Build API image"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "--build-arg"
+      - "TARGET=api"
+      - "--build-arg"
+      - "VCS_REF=$COMMIT_SHA"
+      - "-t"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-api:$COMMIT_SHA"
+      - "."
+
+  - id: "Build Worker image"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "--build-arg"
+      - "TARGET=worker"
+      - "--build-arg"
+      - "VCS_REF=$COMMIT_SHA"
+      - "-t"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-worker:$COMMIT_SHA"
+      - "."
+
+  - id: "Push API image"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "push"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-api:$COMMIT_SHA"
+
+  - id: "Push Worker image"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "push"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-worker:$COMMIT_SHA"
+
+  - id: "Deploy API to Cloud Run"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    entrypoint: "gcloud"
+    args:
+      - "run"
+      - "deploy"
+      - "hopon-location-matching-api"
+      - "--project=$PROJECT_ID"
+      - "--region=asia-south1"
+      - "--image=asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-api:$COMMIT_SHA"
+      - "--quiet"
+
+  - id: "Tag Worker as latest"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "tag"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-worker:$COMMIT_SHA"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-worker:latest"
+
+  - id: "Publish Worker latest"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "push"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-worker:latest"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: "1200s"

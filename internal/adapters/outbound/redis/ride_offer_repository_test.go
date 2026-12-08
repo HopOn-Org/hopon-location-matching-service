@@ -23,6 +23,18 @@ func rideOfferFixture(t *testing.T) (*goredis.Client, *RideOfferRepository, rese
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	store := NewRedisDispatchRepository(c)
+	if _, e := store.Enqueue(context.Background(), domain.MatchDispatchRequest{RideID: lease.RideID, Pickup: domain.GeoPoint{Latitude: 6.9, Longitude: 79.9}, VehicleType: lease.VehicleType}, time.Minute); e != nil {
+		t.Fatal(e)
+	}
+	if ok, e := store.AttachOffer(context.Background(), lease.RideID, lease); e != nil || !ok {
+		t.Fatalf("attach fixture: %v", e)
+	}
+	t.Cleanup(func() {
+		c.Del(context.Background(), dispatchStateKey(lease.RideID), dispatchTriedKey(lease.RideID), dispatchLockKey(lease.RideID))
+		c.ZRem(context.Background(), dispatchDueKey, lease.RideID)
+	})
 	t.Cleanup(func() {
 		ctx := context.Background()
 		c.Del(ctx, driverOfferKey(f.DriverID), rideConfirmationKey(req.RideID))

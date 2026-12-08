@@ -42,7 +42,7 @@ type PendingAssignment struct {
 }
 
 func (p PendingAssignment) Validate() error {
-	if !ValidInternalUUID(p.RideID) || !ValidInternalUUID(p.DriverID) || !ValidInternalUUID(p.VehicleID) || !ValidOfferToken(p.OfferID) || !ValidOfferToken(p.ReservationID) || (p.Status != "PENDING" && p.Status != "CONFIRMED") {
+	if !ValidInternalUUID(p.RideID) || !ValidInternalUUID(p.DriverID) || !ValidInternalUUID(p.VehicleID) || !ValidOfferToken(p.OfferID) || !ValidOfferToken(p.ReservationID) || (p.Status != "PENDING" && p.Status != "CONFIRMED" && p.Status != "ABORTED" && p.Status != "COMPLETED") {
 		return ErrAssignmentInconsistent
 	}
 	return nil

@@ -11,6 +11,7 @@ import (
 )
 
 type LocationMessage struct {
+	OnlineSessionID  string    `json:"online_session_id"`
 	VehicleID        vehicleID `json:"vehicle_id"`
 	VehicleType      string    `json:"vehicle_type"`
 	MatchingEligible *bool     `json:"matching_eligible"`
@@ -88,7 +89,7 @@ func ParseLocationMessage(
 		return usecase.UpdateLocationInput{}, err
 	}
 	return usecase.UpdateLocationInput{
-		Vehicle:  vehicle,
+		Vehicle: vehicle, OnlineSessionID: message.OnlineSessionID,
 		DriverID: driverID,
 		Point: domain.GeoPoint{
 			Latitude:  *message.Latitude,

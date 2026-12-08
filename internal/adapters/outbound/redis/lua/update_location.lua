@@ -45,11 +45,26 @@ end
 local availability =
     redis.call("HGET", KEYS[1], "availability") or "OFFLINE"
 
+-- Session-aware publishers are authorized against server-owned metadata.
+local sessionAuthorized=false
+if ARGV[15]=="true" or (ARGV[14] and ARGV[14]~="") then
+ local clock=redis.call("TIME");local serverNow=tonumber(clock[1])*1000+math.floor(tonumber(clock[2])/1000)
+ local expiry=tonumber(redis.call("HGET",KEYS[4],"expires_at_ms") or "0")
+ local created=tonumber(redis.call("HGET",KEYS[4],"created_at_ms") or "0")
+ if not ARGV[14] or ARGV[14]=="" or redis.call("HGET",KEYS[4],"session_id")~=ARGV[14]
+  or expiry<=serverNow or incomingRecordedAt<created
+  or redis.call("HGET",KEYS[1],"online_session_id")~=ARGV[14]
+  or redis.call("HGET",KEYS[1],"availability_intent")~="AVAILABLE"
+  or redis.call("HGET",KEYS[4],"vehicle_id")~=ARGV[11]
+  or redis.call("HGET",KEYS[4],"vehicle_type")~=ARGV[12] or ARGV[13]~="true" then return 5 end
+ sessionAuthorized=true
+ if availability=="OFFLINE" then availability="AVAILABLE";redis.call("HSET",KEYS[1],"availability","AVAILABLE") end
+end
 local oldType = redis.call("HGET", KEYS[1], "vehicle_type") or ""
 local oldVehicle = redis.call("HGET", KEYS[1], "vehicle_id") or ""
 local statusAt = tonumber(redis.call("HGET", KEYS[1], "status_event_at") or "-1")
 local hasVehicle = ARGV[12] ~= ""
-if oldType ~= "" then
+if not sessionAuthorized and oldType ~= "" then
     -- Missing metadata cannot bypass the vehicle gate.
     if not hasVehicle then return 2 end
     if availability == "OFFLINE" and statusAt >= 0 then

@@ -14,15 +14,16 @@ import (
 )
 
 type NearbyDriverReader struct {
-	client *goredis.Client
+	client               *goredis.Client
+	requireOnlineSession bool
 }
 
 var _ ports.NearbyDriverReader = (*NearbyDriverReader)(nil)
 
 func NewNearbyDriverReader(
-	client *goredis.Client,
+	client *goredis.Client, requireSession ...bool,
 ) *NearbyDriverReader {
-	return &NearbyDriverReader{client: client}
+	return &NearbyDriverReader{client: client, requireOnlineSession: len(requireSession) > 0 && requireSession[0]}
 }
 
 func (r *NearbyDriverReader) FindCandidates(
@@ -128,6 +129,15 @@ func (r *NearbyDriverReader) FindCandidates(
 			continue
 		}
 
+		if r.requireOnlineSession && fields["online_session_id"] == "" {
+			continue
+		}
+		if fields["online_session_id"] != "" {
+			expiry, e := strconv.ParseInt(fields["online_session_expires_at_ms"], 10, 64)
+			if e != nil || expiry <= time.Now().UnixMilli() {
+				continue
+			}
+		}
 		if fields["availability"] != string(domain.DriverAvailable) {
 			continue
 		}

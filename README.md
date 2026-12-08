@@ -1,5 +1,10 @@
 # Passenger live driver updates
 
+Native driver Online/Offline sessions and EMQX setup are implemented in
+[Driver online sessions](docs/driver-online-emqx.md). With driver offers enabled,
+GPS updates require a current server-authorized session; the vehicle-type-only
+rules below describe legacy messages accepted when that integration is disabled.
+
 Driver MQTT location and availability payloads now require `vehicle_id`
 (a string or integer), uppercase `vehicle_type`, and boolean `matching_eligible`.
 For example, a location payload is:
@@ -267,11 +272,10 @@ NO_DRIVER_FOUND as confirmation. The companion native Driver App card uses its
 existing token refresh flow, expiry countdown and accept/decline controls;
 background push delivery and browser ticket authentication remain future work.
 
-This is the offer slice starting from an existing reservation. The incoming
-`/internal/v1/matches` queue/coordinator, next-candidate dispatch, `/no-driver`,
-passenger cancellation and confirmed-trip cleanup remain Step 10.7. Existing
-Driver App availability-session integration must also be verified before a live
-booking test. Deploy compatible reservation/offer scripts together after draining
+Step 10.7 connects the incoming matching queue, next-candidate dispatch,
+no-driver callbacks, passenger cancellation, and confirmed-trip cleanup below.
+Driver App availability-session integration must still be verified with the
+deployed Identity and MQTT services before a live booking test. Deploy compatible reservation/offer scripts together after draining
 older leases. No live callback, Keycloak configuration change or deployment is
 performed by the test suite.
 
@@ -292,3 +296,102 @@ $env:HOPON_TEST_REDIS_ADDR = "127.0.0.1:6399"
 go test ./internal/adapters/outbound/redis -run 'TestReservationRepository|TestReservationLifecycle' -count=1 -v
 go test -race ./internal/application/usecase ./internal/adapters/outbound/redis ./internal/adapters/inbound/scheduler
 ```
+
+
+## Step 10.7 ? dispatch orchestration
+
+Enable `DISPATCH_ENABLED=true` in **both** API and worker, alongside the existing
+`DRIVER_OFFERS_ENABLED=true` settings. The API durably enqueues work before
+returning 202. The worker uses the existing candidate search, Google Routes ETA,
+ranking, reservation and offer use cases. It considers up to `SEARCH_MAX_RESULTS`
+untried candidates geographically, then requests ETAs for a bounded shortlist.
+Rejected and timed-out drivers remain in the ride's tried set.
+
+| Setting | Default / requirement |
+| --- | --- |
+| `DISPATCH_ENABLED` | `false`; requires driver offers and callback credentials |
+| `KEYCLOAK_RIDE_SERVICE_CLIENT_ID` | `hopon-ride-service`; incoming JWT `azp` |
+| `GOOGLE_MAPS_API_KEY` | Required when dispatch is enabled |
+| `DISPATCH_SEARCH_WINDOW` | `60s`, at most `10m` |
+| `DISPATCH_RETRY_DELAY` | `2s` |
+| `DISPATCH_MAX_ATTEMPTS` | `10`, at most `50` offers |
+| `DISPATCH_CANDIDATE_LIMIT` | `10` road ETA candidates per pass |
+| `DISPATCH_RADIUS_METERS` | `3000`, within `SEARCH_MAX_RADIUS_METERS` |
+| `DRIVER_RESERVATION_TTL` | `20s`, at most `30s` |
+| `SEARCH_MAX_RESULTS` | `50`, at least the dispatch candidate limit |
+| `SEARCH_MAX_CELLS`, `SEARCH_MAX_CANDIDATES`, `SEARCH_TIMEOUT` | Existing search bounds, defaults `2000`, `2000`, `2s` |
+
+The new internal endpoints require a signed Keycloak access token with the
+Location API audience, the configured Ride Service client as `azp`, and the
+`RIDE_SERVICE` role. Passenger and Driver App tokens cannot enqueue or cancel
+backend matching. Driver WebSocket authentication still resolves the authenticated
+Identity user to their actual driver ID.
+
+```
+POST /internal/v1/matches
+POST /internal/v1/matches/{rideId}/cancel
+```
+
+The companion Ride Service exposes a `MATCHING_SERVICE` protected
+`GET /internal/v1/rides/{rideId}/dispatch-state`. Its outgoing matching adapter
+now obtains and caches client-credentials tokens. Configure `MATCHING_SERVICE_URL`,
+`KEYCLOAK_TOKEN_URL`, `RIDE_SERVICE_CLIENT_ID`, and
+`RIDE_SERVICE_CLIENT_SECRET` in Ride Service. Its service account needs the
+Location API audience and `RIDE_SERVICE` role. In the reverse direction, Matching
+Service needs the Ride API audience and `MATCHING_SERVICE` role. The old static
+`MATCHING_SERVICE_TOKEN` is no longer used by Ride Service's API bootstrap.
+No `.env` or deployed Keycloak settings are modified automatically.
+
+Dispatch state uses `hopon:dispatch:<ride_id>:state` and `:tried`, the
+`hopon:dispatch:events` stream and `hopon:dispatch:due` schedule. A unique worker
+consumer ID is generated from hostname and random bytes. The consumer group
+reclaims abandoned events with XAUTOCLAIM. Acknowledged events are deleted;
+**this stream belongs exclusively to the dispatch worker consumer group**.
+Malformed events are retained in the bounded `hopon:dispatch:dead-letter` stream.
+Use standalone Redis with AOF and persistent storage for crash durability.
+Multi-key scripts require a different slot layout before Redis Cluster support.
+
+Active dispatches and active assignment receipts persist until reconciliation.
+Completed records retain 24 hours of idempotency history. Scheduled work is not
+removed until the next state is durable; expired worker locks fence reservation,
+release and dispatch-state mutations. A crash between reservation and dispatch
+attachment is recovered from the ownership hashes. A crash before publication
+reuses the attached reservation. Cancellation tombstones block delayed starts;
+Lua ownership checks also block cancelled offer creation, replay and acceptance.
+
+Ride Service remains authoritative. The coordinator continues checking assigned
+rides, so a missed cancellation notification or trip completion clears the same
+ride's pending/confirmed BUSY lock. Terminal cleanup leaves the driver OFFLINE
+and requires fresh online authorization before matching again. It never unlocks
+a newer ride. The native Driver App handles `ride.cancelled` and `ride.completed`,
+clears the offer card, and ignores late confirmation messages. The Passenger App
+already polls Ride Service status and needs no protocol change.
+
+```powershell
+$env:HOPON_TEST_REDIS_ADDR = "127.0.0.1:6399"
+$env:RUN_REDIS_INTEGRATION = "1"
+$env:REDIS_URL = "redis://127.0.0.1:6399/0"
+go test ./... -count=1
+go test -race ./internal/application/usecase ./internal/adapters/inbound/scheduler ./internal/adapters/inbound/websocket ./internal/adapters/outbound/redis ./internal/adapters/outbound/ride ./internal/bootstrap
+go vet ./...
+go build ./cmd/api
+go build ./cmd/worker
+```
+
+The Streams integration tests use database 14 on the mandatory dedicated local
+Redis server, unique ride/driver keys, and deterministic candidate/ETA/Ride Service
+ports; they do not flush databases or call deployed services. Other integration
+tests exercise the real reservation and offer Lua scripts. Signed JWT tests use
+a local JWKS server. Run the companion Ride Service tests and Driver App
+`test:offers`, `typecheck` and `lint` checks as well.
+
+Remaining deployment checks: real Keycloak client roles/audiences, Google Routes,
+MQTT eligibility, and a passenger/driver booking on devices. Ride creation's
+initial matching call and the post-commit cancellation notification remain
+best effort in Ride Service; a PostgreSQL transactional outbox is still needed
+to close the commit-before-notification crash gap. Existing dispatches reconcile
+missed cancellation notifications, but a ride whose initial enqueue never arrives
+cannot be discovered by the Redis worker. Persistent assignment conflicts stay
+locked and logged for authoritative reconciliation rather than automatically
+releasing a potentially assigned driver. Monitor callback errors, pending receipts,
+due dispatches, dead letters, and Redis persistence before production rollout.

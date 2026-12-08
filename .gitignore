@@ -1,2 +1,9 @@
-# env file
+
 .env
+.env.*
+!.env.example
+
+worker.env
+gha-creds-*.json
+*.pem
+*.key

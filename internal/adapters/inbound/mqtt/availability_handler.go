@@ -13,6 +13,7 @@ import (
 )
 
 type AvailabilityMessage struct {
+	OnlineSessionID  string    `json:"online_session_id"`
 	VehicleID        vehicleID `json:"vehicle_id"`
 	VehicleType      string    `json:"vehicle_type"`
 	MatchingEligible *bool     `json:"matching_eligible"`
@@ -106,7 +107,7 @@ func parseAvailabilityMessage(
 		return usecase.SetAvailabilityInput{}, err
 	}
 	return usecase.SetAvailabilityInput{
-		Vehicle:  vehicle,
+		Vehicle: vehicle, OnlineSessionID: message.OnlineSessionID,
 		DriverID: driverID,
 		Status: domain.DriverAvailability(
 			message.Status,

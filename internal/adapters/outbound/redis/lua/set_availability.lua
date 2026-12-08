@@ -52,11 +52,21 @@ local currentAvailability =
 local requested = ARGV[2]
 if requested ~= "AVAILABLE" and requested ~= "OFFLINE" then return 2 end
 
+local sessionAuthorized=false
+if ARGV[13]=="true" or (ARGV[12] and ARGV[12]~="") then
+ local clock=redis.call("TIME");local serverNow=tonumber(clock[1])*1000+math.floor(tonumber(clock[2])/1000)
+ if not ARGV[12] or ARGV[12]=="" or redis.call("HGET",KEYS[3],"session_id")~=ARGV[12]
+  or tonumber(redis.call("HGET",KEYS[3],"expires_at_ms") or "0")<=serverNow
+  or redis.call("HGET",KEYS[1],"online_session_id")~=ARGV[12]
+  or redis.call("HGET",KEYS[3],"vehicle_id")~=ARGV[9]
+  or redis.call("HGET",KEYS[3],"vehicle_type")~=ARGV[10] or ARGV[11]~="true" then return 5 end
+ sessionAuthorized=true
+end
 local oldType = redis.call("HGET", KEYS[1], "vehicle_type") or ""
 local oldVehicle = redis.call("HGET", KEYS[1], "vehicle_id") or ""
 local hasVehicle = ARGV[10] ~= ""
 local switching = oldType ~= "" and oldType ~= ARGV[10]
-if oldType ~= "" then
+if not sessionAuthorized and oldType ~= "" then
     if not hasVehicle then return 2 end
     if currentAvailability == "OFFLINE" then
         -- Rejected events do not extend the offline hash's expiry.

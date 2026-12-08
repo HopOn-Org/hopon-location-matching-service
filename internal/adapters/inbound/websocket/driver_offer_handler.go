@@ -9,6 +9,7 @@ import (
 	"hopon-location-matching-service/internal/application/ports"
 	"hopon-location-matching-service/internal/application/usecase"
 	"hopon-location-matching-service/internal/domain"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -16,11 +17,15 @@ import (
 )
 
 type DriverOfferHandler struct {
+	DispatchWake interface {
+		Wake(context.Context, string) error
+	}
 	Verifier       DriverTokenVerifier
 	Offers         *usecase.DriverOffers
 	Events         ports.DriverOfferEvents
 	AllowedOrigins map[string]bool
 	Context        context.Context
+	Logger         *slog.Logger
 	active         atomic.Int32
 }
 
@@ -28,6 +33,7 @@ func (h *DriverOfferHandler) originAllowed(r *http.Request) bool {
 	o := r.Header.Get("Origin")
 	return o == "" || h.AllowedOrigins[o]
 }
+
 func bearerToken(header string) string {
 	p := strings.Fields(header)
 	if len(p) != 2 || !strings.EqualFold(p[0], "Bearer") {
@@ -35,6 +41,7 @@ func bearerToken(header string) string {
 	}
 	return p[1]
 }
+
 func offerMessage(typ string, fields map[string]string) []byte {
 	m := map[string]string{"type": typ}
 	for k, v := range fields {
@@ -43,16 +50,22 @@ func offerMessage(typ string, fields map[string]string) []byte {
 	b, _ := json.Marshal(m)
 	return b
 }
+
 func (h *DriverOfferHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.Verifier == nil || h.Offers == nil || h.Events == nil {
 		http.Error(w, "service unavailable", 503)
 		return
+	}
+	log := h.Logger
+	if log == nil {
+		log = slog.Default()
 	}
 	if r.URL.RawQuery != "" {
 		http.Error(w, "query parameters are not supported", 400)
 		return
 	}
 	if !h.originAllowed(r) {
+		log.WarnContext(r.Context(), "Driver offer WebSocket rejected", "reason", "origin_not_allowed")
 		http.Error(w, "origin forbidden", 403)
 		return
 	}
@@ -73,11 +86,13 @@ func (h *DriverOfferHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	driver, err := h.Verifier.VerifyDriver(verifyCtx, rawToken)
 	verifyCancel()
 	if err != nil || !domain.ValidInternalUUID(driver) {
+		log.WarnContext(ctx, "Driver offer WebSocket rejected", "reason", "driver_authentication_failed")
 		http.Error(w, "unauthorized", 401)
 		return
 	}
 	events, stop, err := h.Events.Subscribe(ctx, driver)
 	if err != nil {
+		log.WarnContext(ctx, "Driver offer WebSocket rejected", "reason", "subscription_failed", "driver_id", driver)
 		http.Error(w, "subscription unavailable", 503)
 		return
 	}
@@ -88,6 +103,8 @@ func (h *DriverOfferHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	log.InfoContext(ctx, "Driver offer WebSocket connected", "driver_id", driver)
+	defer log.Info("Driver offer WebSocket disconnected", "driver_id", driver)
 	stopClose := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stopClose()
 	conn.SetReadLimit(4096)
@@ -95,7 +112,7 @@ func (h *DriverOfferHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(60 * time.Second)) })
 	out := make(chan []byte, 16)
 	done := make(chan struct{})
-	// This is the only data-frame writer. Closing it always wakes the reader.
+
 	go func() {
 		defer close(done)
 		defer cancel()
@@ -132,6 +149,7 @@ func (h *DriverOfferHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						return false
 					}
 					lastOffer = o.OfferID
+					log.InfoContext(ctx, "Driver ride offer sent", "driver_id", driver, "ride_id", o.RideID, "offer_id", o.OfferID)
 				}
 			} else if lastOffer != "" {
 				if !write(offerMessage("ride.offer.none", nil)) {
@@ -147,6 +165,12 @@ func (h *DriverOfferHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				key := a.RideID + ":" + a.Status
 				if key != lastAssignment {
 					typ := "ride.offer.pending"
+					if a.Status == "ABORTED" {
+						typ = "ride.cancelled"
+					}
+					if a.Status == "COMPLETED" {
+						typ = "ride.completed"
+					}
 					if a.Status == "CONFIRMED" {
 						typ = "ride.assigned"
 					}
@@ -233,6 +257,11 @@ func (h *DriverOfferHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		opCtx, opCancel := context.WithTimeout(ctx, 8*time.Second)
 		e = h.Offers.Decide(opCtx, driver, in.RideID, in.OfferID, in.Type == "ride.offer.accept")
 		opCancel()
+		if e == nil && in.Type == "ride.offer.reject" && h.DispatchWake != nil {
+			wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			_ = h.DispatchWake.Wake(wakeCtx, in.RideID)
+			cancel()
+		}
 		typ := "ride.offer.rejected"
 		fields := map[string]string{"ride_id": in.RideID, "offer_id": in.OfferID}
 		if errors.Is(e, domain.ErrAssignmentPending) {

@@ -136,6 +136,27 @@ func TestDriverOfferWSAuthentication(t *testing.T) {
 		}
 	}
 }
+
+func TestDriverOfferWSNativeEmptyOriginReceivesOffer(t *testing.T) {
+	server, _, _, _ := wsOfferFixture(t)
+	headers := http.Header{"Authorization": []string{"Bearer driver-token"}, "Origin": []string{""}}
+	conn, response, err := ws.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), headers)
+	if err != nil {
+		t.Fatalf("native empty-Origin handshake failed: %v", err)
+	}
+	defer conn.Close()
+	if response.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatal("native handshake not upgraded")
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var message struct {
+		Type  string           `json:"type"`
+		Offer domain.RideOffer `json:"offer"`
+	}
+	if err := conn.ReadJSON(&message); err != nil || message.Type != "ride.offer" || message.Offer.RideID != wsOfferRide {
+		t.Fatal("native connection did not receive offer", err)
+	}
+}
 func TestDriverOfferWSReplayAcceptAndShutdown(t *testing.T) {
 	server, store, _, cancel := wsOfferFixture(t)
 	h := http.Header{"Authorization": []string{"Bearer driver-token"}}

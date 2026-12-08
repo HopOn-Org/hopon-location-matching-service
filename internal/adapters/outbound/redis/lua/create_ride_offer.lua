@@ -1,8 +1,11 @@
+-- Dispatch cancellation/ownership guard (KEYS[7]).
+if redis.call("HGET",KEYS[7],"status")~="OFFERED" or redis.call("HGET",KEYS[7],"driver_id")~=ARGV[2] or redis.call("HGET",KEYS[7],"reservation_id")~=ARGV[4] then return 2 end
 -- KEYS: state, driver lease, ride lease, offer, channel, confirmation.
 -- ARGV: ride, driver, vehicle, reservation token, offer token, lat, lng, vehicle type.
 for i=1,4 do local k=redis.call("TYPE",KEYS[i]).ok;if k~="none" and k~="hash" then return 3 end end
 if redis.call("EXISTS",KEYS[6])==1 then return 2 end
 local clock=redis.call("TIME");local now=tonumber(clock[1])*1000+math.floor(tonumber(clock[2])/1000)
+if redis.call("HEXISTS",KEYS[1],"online_session_id")==1 and tonumber(redis.call("HGET",KEYS[1],"online_session_expires_at_ms") or "0")<=now then return 2 end
 local expiry=tonumber(redis.call("HGET",KEYS[1],"reservation_expires_at_ms") or "")
 if not expiry or expiry<=now or redis.call("HGET",KEYS[1],"availability")~="RESERVED"
     or redis.call("HGET",KEYS[1],"reserved_ride_id")~=ARGV[1]

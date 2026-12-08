@@ -1,3 +1,5 @@
+-- Worker release is fenced as well as dispatch-state writes.
+if ARGV[10] and ARGV[10]~="" and redis.call("GET",KEYS[6])~=ARGV[10] then return -2 end
 -- KEYS: driver state, driver lease, ride lease, current H3 index, deadlines.
 -- ARGV: mode, driver, ride, token, expected cell, resolution, GPS age ms,
 --       future skew ms, index TTL ms.
@@ -76,7 +78,9 @@ local validCategory = #category <= 32 and string.match(category, "^[A-Z][A-Z0-9_
 local fresh = gps and gps == gps and gps >= now - age and gps <= now + skew
 local validPoint = lat and lat == lat and lat >= -90 and lat <= 90
     and lng and lng == lng and lng >= -180 and lng <= 180
-local restore = intent == "AVAILABLE" and eligible and validVehicle and validCategory and fresh and validPoint
+local online=true
+if redis.call("HEXISTS",KEYS[1],"online_session_id")==1 then online=tonumber(redis.call("HGET",KEYS[1],"online_session_expires_at_ms") or "0")>now end
+local restore = online and intent == "AVAILABLE" and eligible and validVehicle and validCategory and fresh and validPoint
 
 -- All validation precedes mutation. Never change BUSY/OFFLINE to AVAILABLE.
 redis.call("HDEL", KEYS[1], "reserved_ride_id", "reservation_id", "reservation_expires_at_ms")

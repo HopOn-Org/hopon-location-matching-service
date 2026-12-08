@@ -115,12 +115,15 @@ func (r *ReservationRepository) finalize(ctx context.Context, mode, driver, ride
 		}
 
 		code, err := finalizeReservationScript.Run(ctx, r.client, []string{
-			reservationStateKey(driver), reservationDriverKey(driver), rideKey, cellIndexKey(snapshot.Cell), reservationDeadlineIndexKey,
-		}, mode, driver, actualRide, actualToken, snapshot.Cell.ID, strconv.Itoa(snapshot.Cell.Resolution), maxGPSAge.Milliseconds(), reservationFutureSkew.Milliseconds(), recoveryIndexTTL.Milliseconds()).Int64()
+			reservationStateKey(driver), reservationDriverKey(driver), rideKey, cellIndexKey(snapshot.Cell), reservationDeadlineIndexKey, dispatchLockKey(ride),
+		}, mode, driver, actualRide, actualToken, snapshot.Cell.ID, strconv.Itoa(snapshot.Cell.Resolution), maxGPSAge.Milliseconds(), reservationFutureSkew.Milliseconds(), recoveryIndexTTL.Milliseconds(), ports.DispatchLeaseFromContext(ctx).Token).Int64()
 		if err != nil {
 			return 0, fmt.Errorf("execute reservation lifecycle: %w", err)
 		}
 
+		if code == -2 {
+			return 0, domain.ErrDispatchLocked
+		}
 		if code == lifecycleCellChanged {
 			continue
 		}

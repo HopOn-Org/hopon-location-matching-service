@@ -52,7 +52,7 @@ func RunWorker(ctx context.Context) error {
 	stateRepo := redisadapter.NewDriverStateRepository(
 		redisClient,
 		cfg.RedisDriverTTL,
-		cfg.GPSMaxAge,
+		cfg.GPSMaxAge, cfg.Offers.Enabled,
 	)
 
 	spatialRepo := redisadapter.NewSpatialIndexRepository(
@@ -114,7 +114,24 @@ func RunWorker(ctx context.Context) error {
 		log, cfg.ReservationRecoveryInterval,
 	)
 
+	var dispatchErr error
 	var wg sync.WaitGroup
+	if cfg.Dispatch.Enabled {
+		dw, e := dispatchWorker(redisClient, cfg.Offers, cfg.Dispatch, cfg.H3Resolution, log)
+		if e != nil {
+			stop()
+			return e
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dispatchErr = dw.Run(workerCtx)
+			if dispatchErr != nil {
+				log.Error("dispatch worker stopped", "error", dispatchErr)
+				stop()
+			}
+		}()
+	}
 	wg.Add(2)
 	if cfg.Offers.Enabled {
 		offers, _ := newDriverOffers(redisClient, cfg.Offers)
@@ -147,5 +164,11 @@ func RunWorker(ctx context.Context) error {
 		"cleanup_scan_count", cfg.CleanupScanCount,
 	)
 
-	return subscriber.Run(workerCtx)
+	subscriberErr := subscriber.Run(workerCtx)
+	stop()
+	wg.Wait()
+	if dispatchErr != nil {
+		return dispatchErr
+	}
+	return subscriberErr
 }

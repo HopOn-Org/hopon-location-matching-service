@@ -15,9 +15,10 @@ import (
 const maxLocationUpdateRetries = 8
 
 type DriverStateRepository struct {
-	client      *goredis.Client
-	ttl         time.Duration
-	freshGPSAge time.Duration
+	client               *goredis.Client
+	ttl                  time.Duration
+	freshGPSAge          time.Duration
+	requireOnlineSession bool
 }
 
 var _ ports.DriverStateRepository = (*DriverStateRepository)(nil)
@@ -26,11 +27,12 @@ func NewDriverStateRepository(
 	client *goredis.Client,
 	ttl time.Duration,
 	freshGPSAge time.Duration,
+	requireSession ...bool,
 ) *DriverStateRepository {
 	return &DriverStateRepository{
 		client:      client,
 		ttl:         ttl,
-		freshGPSAge: freshGPSAge,
+		freshGPSAge: freshGPSAge, requireOnlineSession: len(requireSession) > 0 && requireSession[0],
 	}
 }
 
@@ -99,7 +101,7 @@ func (r *DriverStateRepository) Save(
 		code, err := updateLocationScript.Run(
 			ctx,
 			r.client,
-			[]string{stateKey, oldCellKey, newCellKey},
+			[]string{stateKey, oldCellKey, newCellKey, driverOnlineKey(location.DriverID)},
 			location.DriverID,
 			strconv.FormatFloat(
 				location.Point.Latitude, 'f', -1, 64,
@@ -116,7 +118,7 @@ func (r *DriverStateRepository) Save(
 			oldResolution,
 			location.Vehicle.VehicleID,
 			location.Vehicle.VehicleType,
-			strconv.FormatBool(location.Vehicle.MatchingEligible),
+			strconv.FormatBool(location.Vehicle.MatchingEligible), location.OnlineSessionID, strconv.FormatBool(r.requireOnlineSession),
 		).Int()
 
 		if err != nil {
@@ -128,6 +130,8 @@ func (r *DriverStateRepository) Save(
 			return nil
 		case 1:
 			continue
+		case 5:
+			return domain.ErrOnlineForbidden
 		case 2:
 			return domain.ErrStaleEvent
 		default:
@@ -154,6 +158,9 @@ func (r *DriverStateRepository) SetAvailability(
 	if len(vehicles) > 0 {
 		vehicle = vehicles[0]
 	}
+	return r.SetSessionAvailability(ctx, driverID, status, eventAt, "", vehicle)
+}
+func (r *DriverStateRepository) SetSessionAvailability(ctx context.Context, driverID string, status domain.DriverAvailability, eventAt time.Time, sessionID string, vehicle domain.Vehicle) error {
 	stateKey := fmt.Sprintf(
 		"driver:%s:state",
 		driverID,
@@ -179,7 +186,7 @@ func (r *DriverStateRepository) SetAvailability(
 		code, err := setAvailabilityScript.Run(
 			ctx,
 			r.client,
-			[]string{stateKey, oldCellKey},
+			[]string{stateKey, oldCellKey, driverOnlineKey(driverID)},
 			driverID,
 			string(status),
 			eventAt.UnixMilli(),
@@ -190,7 +197,7 @@ func (r *DriverStateRepository) SetAvailability(
 			r.freshGPSAge.Milliseconds(),
 			vehicle.VehicleID,
 			vehicle.VehicleType,
-			strconv.FormatBool(vehicle.MatchingEligible),
+			strconv.FormatBool(vehicle.MatchingEligible), sessionID, strconv.FormatBool(r.requireOnlineSession),
 		).Int()
 
 		if err != nil {
@@ -205,6 +212,8 @@ func (r *DriverStateRepository) SetAvailability(
 			return nil
 		case 1:
 			continue
+		case 5:
+			return domain.ErrOnlineForbidden
 		case 2:
 			return domain.ErrStaleEvent
 		case 3:

@@ -16,10 +16,11 @@ type SetDriverAvailability struct {
 }
 
 type SetAvailabilityInput struct {
-	Vehicle  domain.Vehicle
-	DriverID string
-	Status   domain.DriverAvailability
-	EventAt  time.Time
+	OnlineSessionID string
+	Vehicle         domain.Vehicle
+	DriverID        string
+	Status          domain.DriverAvailability
+	EventAt         time.Time
 }
 
 func NewSetDriverAvailability(
@@ -67,6 +68,12 @@ func (u *SetDriverAvailability) Execute(
 	)
 	defer cancel()
 
+	if input.OnlineSessionID != "" {
+		if repo, ok := u.stateRepo.(ports.SessionAvailabilityRepository); ok {
+			return repo.SetSessionAvailability(saveCtx, input.DriverID, input.Status, input.EventAt.UTC(), input.OnlineSessionID, input.Vehicle)
+		}
+		return domain.ErrOnlineInvalid
+	}
 	return u.stateRepo.SetAvailability(
 		saveCtx,
 		input.DriverID,

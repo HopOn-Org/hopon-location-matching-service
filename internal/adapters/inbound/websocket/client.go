@@ -34,8 +34,8 @@ func readSubscriptions(ctx context.Context, cancel context.CancelFunc, conn *ws.
 		}
 
 		select {
-			case requests <- s:
-			case <-ctx.Done():
+		case requests <- s:
+		case <-ctx.Done():
 			return
 		}
 	}

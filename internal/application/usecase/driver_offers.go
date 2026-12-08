@@ -107,6 +107,9 @@ func (u *DriverOffers) confirmOne(ctx context.Context, p domain.PendingAssignmen
 	if err := p.Validate(); err != nil {
 		return err
 	}
+	if p.Status == "ABORTED" || p.Status == "COMPLETED" {
+		return domain.ErrOfferUnavailable
+	}
 	if p.Status == "CONFIRMED" {
 		return nil
 	}

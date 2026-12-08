@@ -40,18 +40,24 @@ func loadOfferConfig() (OfferConfig, error) {
 			return c, fmt.Errorf("invalid %s", name)
 		}
 	}
+
 	if c.ClientSecret == "" {
 		return c, fmt.Errorf("MATCHING_SERVICE_CLIENT_SECRET is required when driver offers are enabled")
 	}
+
 	c.RetryInterval, err = durationEnv("ASSIGNMENT_CONFIRMATION_RETRY_INTERVAL", "5s")
+
 	if err != nil || c.RetryInterval <= 0 {
 		return c, fmt.Errorf("invalid ASSIGNMENT_CONFIRMATION_RETRY_INTERVAL")
 	}
+
 	c.MaxGPSAge, err = durationEnv("RESERVATION_MAX_GPS_AGE", getEnv("SEARCH_FRESHNESS", "30s"))
 	if err != nil || c.MaxGPSAge < time.Millisecond {
 		return c, fmt.Errorf("invalid RESERVATION_MAX_GPS_AGE")
 	}
+
 	c.AllowedOrigins = map[string]bool{}
+
 	for _, origin := range strings.Split(getEnv("DRIVER_OFFER_ALLOWED_ORIGINS", ""), ",") {
 		origin = strings.TrimSpace(origin)
 		if origin == "" {
@@ -63,5 +69,6 @@ func loadOfferConfig() (OfferConfig, error) {
 		}
 		c.AllowedOrigins[origin] = true
 	}
+
 	return c, nil
 }

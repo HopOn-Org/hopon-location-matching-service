@@ -48,7 +48,7 @@ func RunAPI(ctx context.Context) error {
 
 	// 3. Initialize Redis query adapter.
 	nearbyReader := redisadapter.NewNearbyDriverReader(
-		redisClient,
+		redisClient, cfg.Offers.Enabled,
 	)
 
 	// 4. Initialize existing application use case.
@@ -111,20 +111,32 @@ func RunAPI(ctx context.Context) error {
 	liveHandler := wsadapter.NewHandler(liveCtx, hub, findNearby, geoIndexer,
 		cfg.MarkerSecret, cfg.SearchMaxRadiusMeters, cfg.SearchMaxCells, cfg.SearchMaxResults)
 	var offerHandler http.Handler
+	var onlineHandler http.Handler
+	var internalHandler http.Handler
+	if cfg.Dispatch.Enabled {
+		internalHandler, err = dispatchHTTP(jwksCtx, redisClient, cfg.Offers, cfg.Dispatch)
+		if err != nil {
+			return fmt.Errorf("initialize dispatch authentication: %w", err)
+		}
+	}
 	if cfg.Offers.Enabled {
 		offers, offerRepo := newDriverOffers(redisClient, cfg.Offers)
 		verifier, err := wsadapter.NewKeycloakDriverVerifier(jwksCtx, cfg.Offers.JWKSURL, cfg.Offers.Issuer, cfg.Offers.Audience, cfg.Offers.DriverClientID, cfg.Offers.IdentityURL)
 		if err != nil {
 			return fmt.Errorf("initialize driver authentication: %w", err)
 		}
-		offerHandler = &wsadapter.DriverOfferHandler{Verifier: verifier, Offers: offers, Events: offerRepo, AllowedOrigins: cfg.Offers.AllowedOrigins, Context: liveCtx}
+		onlineHandler, err = newDriverOnlineHandler(redisClient, cfg, verifier)
+		if err != nil {
+			return err
+		}
+		offerHandler = &wsadapter.DriverOfferHandler{Verifier: verifier, Offers: offers, Events: offerRepo, AllowedOrigins: cfg.Offers.AllowedOrigins, Context: liveCtx, Logger: log, DispatchWake: redisadapter.NewRedisDispatchRepository(redisClient)}
 	}
 	router := httpadapter.NewRouter(
 		locationHandler,
 		healthHandler,
 		validator,
 		liveHandler,
-		offerHandler,
+		offerHandler, internalHandler, onlineHandler,
 	)
 
 	// 8. Create and start the HTTP server.

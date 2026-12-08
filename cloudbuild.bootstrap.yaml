@@ -1,0 +1,44 @@
+steps:
+  - id: "Test Go code"
+    name: "golang:1.26-bookworm"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - "go test ./..."
+
+  - id: "Build API image"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "--build-arg"
+      - "TARGET=api"
+      - "-t"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-api:bootstrap"
+      - "."
+
+  - id: "Build Worker image"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "--build-arg"
+      - "TARGET=worker"
+      - "-t"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-worker:bootstrap"
+      - "."
+
+  - id: "Push API image"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "push"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-api:bootstrap"
+
+  - id: "Push Worker image"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "push"
+      - "asia-south1-docker.pkg.dev/$PROJECT_ID/hopon-containers/location-matching-worker:bootstrap"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: "1200s"

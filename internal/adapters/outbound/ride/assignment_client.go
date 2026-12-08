@@ -31,6 +31,7 @@ var _ ports.RideAssignmentClient = (*AssignmentClient)(nil)
 func NewAssignmentClient(base, token, id, secret string) *AssignmentClient {
 	return &AssignmentClient{BaseURL: strings.TrimRight(base, "/"), TokenURL: token, ClientID: id, ClientSecret: secret, HTTP: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
+
 func safeServiceURL(raw string) bool {
 	u, e := url.Parse(raw)
 	if e != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -38,6 +39,7 @@ func safeServiceURL(raw string) bool {
 	}
 	return u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost"))
 }
+
 func decodeBody(body io.Reader, value any, max int64) error {
 	b, err := io.ReadAll(io.LimitReader(body, max+1))
 	if err != nil || int64(len(b)) > max {
@@ -48,6 +50,7 @@ func decodeBody(body io.Reader, value any, max int64) error {
 	}
 	return nil
 }
+
 func (c *AssignmentClient) token(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -92,6 +95,7 @@ func (c *AssignmentClient) token(ctx context.Context) (string, error) {
 	c.expiresAt = time.Now().Add(life - safety)
 	return c.accessToken, nil
 }
+
 func (c *AssignmentClient) AssignDriver(ctx context.Context, ride, driver, vehicle string) error {
 	if c == nil || c.HTTP == nil || !safeServiceURL(c.BaseURL) || !safeServiceURL(c.TokenURL) || c.ClientID == "" || c.ClientSecret == "" || !domain.ValidInternalUUID(ride) || !domain.ValidInternalUUID(driver) || !domain.ValidInternalUUID(vehicle) {
 		return ErrAssignmentHTTP
@@ -126,8 +130,7 @@ func (c *AssignmentClient) AssignDriver(ctx context.Context, ride, driver, vehic
 		}
 		return fmt.Errorf("assignment endpoint HTTP %d: %w", resp.StatusCode, ErrAssignmentHTTP)
 	}
-	// Confirm the authoritative response, rather than accepting a cancelled ride
-	// or a mismatched assignment hidden behind an HTTP 200.
+
 	var persisted struct {
 		ID        string `json:"id"`
 		DriverID  string `json:"driver_id"`
