@@ -73,14 +73,17 @@ func (c *AssignmentClient) token(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+
 	if c.accessToken != "" && time.Now().Before(c.expiresAt) {
 		return c.accessToken, nil
 	}
+
 	values := url.Values{"grant_type": {"client_credentials"}}
 	req, err := http.NewRequestWithContext(ctx, "POST", c.TokenURL, strings.NewReader(values.Encode()))
 	if err != nil {
 		return "", ErrAssignmentHTTP
 	}
+
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetBasicAuth(c.ClientID, c.ClientSecret)
 	resp, err := c.HTTP.Do(req)
@@ -91,24 +94,30 @@ func (c *AssignmentClient) token(ctx context.Context) (string, error) {
 		return "", ErrAssignmentHTTP
 	}
 	defer resp.Body.Close()
+
 	if resp.StatusCode != 200 {
 		return "", fmt.Errorf("token endpoint HTTP %d: %w", resp.StatusCode, ErrAssignmentHTTP)
 	}
+
 	var data struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int64  `json:"expires_in"`
 		TokenType   string `json:"token_type"`
 	}
+
 	if decodeBody(resp.Body, &data, 16384) != nil || data.AccessToken == "" || strings.ContainsAny(data.AccessToken, "\r\n") || data.ExpiresIn < 1 || data.ExpiresIn > 86400 || !strings.EqualFold(data.TokenType, "Bearer") {
 		return "", ErrAssignmentHTTP
 	}
+
 	life := time.Duration(data.ExpiresIn) * time.Second
 	safety := 30 * time.Second
 	if life <= safety {
 		safety = life / 2
 	}
+
 	c.accessToken = data.AccessToken
 	c.expiresAt = time.Now().Add(life - safety)
+
 	return c.accessToken, nil
 }
 
