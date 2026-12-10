@@ -149,4 +149,13 @@ redis.call("PUBLISH", "hopon:driver:changes", cjson.encode({
     latitude = tonumber(ARGV[2]), longitude = tonumber(ARGV[3]),
     h3_cell = ARGV[4], previous_h3_cell = oldCell
 }))
+-- Emit only the validated position just committed by this script. Millisecond
+-- timestamps preserve both device freshness and server ingestion time.
+if availability ~= "OFFLINE" then
+ redis.call("PUBLISH", "hopon:driver:" .. ARGV[1] .. ":location", cjson.encode({
+  driver_id = ARGV[1], vehicle_id = ARGV[11],
+  latitude = tonumber(ARGV[2]), longitude = tonumber(ARGV[3]),
+  recorded_at_ms = tonumber(ARGV[6]), updated_at_ms = tonumber(ARGV[7])
+ }))
+end
 return 0
